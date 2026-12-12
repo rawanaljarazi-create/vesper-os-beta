@@ -7,7 +7,7 @@
 # 4.x (Alpine) installs carry the mirror-image guard (4.0.10 and later).
 set -eu
 
-SCRIPT_VERSION="5.0.0-alpha1"
+SCRIPT_VERSION="5.0.0-alpha2"
 STABLE_REPO="rawanaljarazi-create/vesper-os"
 BETA_REPO="rawanaljarazi-create/vesper-os-beta"
 RELEASE_FILE="${VESPER_RELEASE_FILE:-/etc/vesper-release}"

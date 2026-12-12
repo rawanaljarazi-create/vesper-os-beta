@@ -12,7 +12,7 @@ cat > "$T/releases.json" <<'J'
  {"tag_name":"v5.9.0","body":"mislabelled\nVESPER_BASE=alpine\nVESPER_MAJOR=5","draft":false},
  {"tag_name":"v4.1.0","body":"","draft":false}]
 J
-printf 'VESPER_BASE=ubuntu\nVESPER_MAJOR=5\nVERSION_ID="5.0.0-alpha1"\n' > "$T/rel5"
+printf 'VESPER_BASE=ubuntu\nVESPER_MAJOR=5\nVERSION_ID="5.0.0-alpha2"\n' > "$T/rel5"
 printf 'VESPER_BASE=alpine\nVESPER_MAJOR=4\nVERSION_ID="4.0.10"\n' > "$T/rel4"
 export VESPER_RELEASES_JSON="$T/releases.json" VESPER_UPDATE_WORKDIR="$T/w" VESPER_UPDATE_CHANNEL_FILE="$T/ch"
 out=$(VESPER_RELEASE_FILE="$T/rel5" sh "$U5" --check 2>&1) || fail "5.x check: $out"

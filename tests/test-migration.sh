@@ -74,6 +74,15 @@ printf 'root:x:0:0:root:/root:/bin/bash\nsystemd-network:x:998:998::/:/usr/sbin/
 printf 'root:x:0:\nsudo:x:27:\nadm:x:4:\naudio:x:29:\nvideo:x:44:\nnetdev:x:120:\nlpadmin:x:121:\n' > "$F/etc/group"
 printf 'root:*:20000:0:99999:7:::\n' > "$F/etc/shadow"
 echo dpkg > "$F/usr/bin/dpkg"; mkdir -p "$F/home/should-not-land"
+# live-image leftovers the installer must strip
+mkdir -p "$F/etc/gdm3" "$F/etc/initramfs-tools/conf.d" "$F/etc/sudoers.d"
+printf '[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin=vesper\nWaylandEnable=true\n' > "$F/etc/gdm3/custom.conf"
+printf 'export USERNAME=vesper\nexport FLAVOUR=VesperOS\n' > "$F/etc/casper.conf"
+printf 'vesper:x:1001:1001:VesperOS Live,,,:/home/vesper:/bin/bash\n' >> "$F/etc/passwd"
+printf 'vesper:!:20000:0:99999:7:::\n' >> "$F/etc/shadow"
+printf 'vesper:x:1001:\n' >> "$F/etc/group"
+echo 'vesper ALL=(ALL) NOPASSWD: ALL' > "$F/etc/sudoers.d/casper"
+echo 'machine-id-from-live' > "$F/etc/machine-id"
 
 # ---- install: dry run changes nothing
 snap() { (cd "$R" && find . | LC_ALL=C sort | sha256sum); }
@@ -109,6 +118,13 @@ grep -q VESPER-NEXT-STAGE "$R/boot/grub/grub.cfg" && fail "stage GRUB entry surv
 grep -q vesper-recovery "$R/boot/grub/grub.cfg" || fail "recovery entry missing"
 [ -f "$R/var/lib/vesper/migrate/pending" ] && [ -f "$R/var/lib/vesper/oobe-pending" ] || fail "first-boot markers"
 grep -q $'^alex\t1000' "$R/var/lib/vesper/migrate/user.tsv" || fail "OOBE migrated-user hint"
+[ ! -e "$R/etc/casper.conf" ] && [ ! -e "$R/etc/sudoers.d/casper" ] || fail "casper leftovers in the installed system"
+grep -q 'AutomaticLogin' "$R/etc/gdm3/custom.conf" && fail "live auto-login survived"
+grep -q 'WaylandEnable=true' "$R/etc/gdm3/custom.conf" || fail "gdm config mangled"
+grep -q '^vesper:' "$R/etc/passwd" "$R/etc/shadow" "$R/etc/group" && fail "live user survived"
+[ ! -s "$R/etc/machine-id" ] || fail "live machine-id kept"
+grep -q boot=casper "$R/etc/default/grub" "$R/boot/grub/grub.cfg" 2>/dev/null && fail "boot=casper in installed GRUB config"
+echo "ok: live image converted (casper.conf, auto-login, live user, machine-id gone)"
 echo "ok: vesper-install-next keep-home (Alpine cleared, /home byte-identical, user/UID/GID/password, Wi-Fi, settings, Flatpak, containers kept, stage removed)"
 # refuses a non-VesperOS-4 target
 mkdir -p "$T/other/home"

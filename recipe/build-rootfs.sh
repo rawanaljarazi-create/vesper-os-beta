@@ -63,7 +63,7 @@ mkdir -p /etc/plymouth
 printf "[Daemon]\nTheme=vesper\nShowDelay=0\n" > /etc/plymouth/plymouthd.conf
 update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth /usr/share/plymouth/themes/vesper/vesper.plymouth 300
 update-alternatives --set default.plymouth /usr/share/plymouth/themes/vesper/vesper.plymouth
-systemctl enable vespercore.target vesper-snapshot.timer vesper-backup.timer vesper-oobe.service vesper-next-firstboot.service gdm3
+systemctl enable vespercore.target vesper-snapshot.timer vesper-backup.timer vesper-oobe.service vesper-next-firstboot.service vesper-live-activate.service gdm3
 update-initramfs -u -k all
 apt-get clean
 '

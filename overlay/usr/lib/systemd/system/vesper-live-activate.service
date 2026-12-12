@@ -1,0 +1,11 @@
+[Unit]
+Description=VesperOS live session: bring the desktop to the front
+ConditionKernelCommandLine=boot=casper
+After=gdm.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/vesper/vesper-live-activate
+
+[Install]
+WantedBy=graphical.target

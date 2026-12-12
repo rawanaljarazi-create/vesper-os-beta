@@ -15,7 +15,7 @@
 #            /var/lib/machines (containers) and /var/lib/flatpak are kept by rename.
 set -euo pipefail
 
-VERSION="5.0.0-alpha1"
+VERSION="5.0.0-alpha2"
 ROOTFS_DEFAULT=/cdrom/casper/filesystem.squashfs
 [ -e "$ROOTFS_DEFAULT" ] || ROOTFS_DEFAULT=/run/live/medium/casper/filesystem.squashfs
 MNT=/mnt/vesper-target
@@ -73,6 +73,38 @@ unpack_rootfs() { # SRC DEST
 		esac
 	fi
 	run mkdir -p "$dest/home"
+}
+
+
+# ---------------------------------------------------------------- live -> installed
+# The squashfs is the live image: it ships casper (the live-boot hooks) and /etc/casper.conf.
+# Turn the unpacked target into a normal installed system. File level here (also used by the
+# --target dry runs); the package purge and initramfs rebuild happen in install_bootloader.
+unlive_files() { # R
+	local r=$1 f
+	log "converting the live image into an installed system (no live-boot leftovers)"
+	run rm -f "$r/etc/casper.conf" "$r/etc/initramfs-tools/conf.d/casper" "$r/etc/initramfs-tools/conf.d/vesper-live"
+	for f in "$r/etc/gdm3/custom.conf" "$r/etc/gdm/custom.conf"; do
+		[ -f "$f" ] || continue
+		run sed -i -E '/^[[:space:]]*(AutomaticLoginEnable|AutomaticLogin|TimedLoginEnable|TimedLogin|TimedLoginDelay)[[:space:]]*=/d' "$f"
+	done
+	# the temporary live user, only if it is the live one (never a real account restored from 4.x)
+	if [ -f "$r/etc/passwd" ] && grep -q '^vesper:[^:]*:[0-9]*:[0-9]*:VesperOS Live' "$r/etc/passwd"; then
+		run sed -i '/^vesper:/d' "$r/etc/passwd" "$r/etc/shadow"
+		run sed -i -E 's/(^|[:,])vesper(,|$)/\1\2/g; /^vesper:[^:]*:[0-9]+:$/d' "$r/etc/group" "$r/etc/gshadow" 2>/dev/null || true
+		run rm -rf "$r/home/vesper"
+	fi
+	[ -f "$r/etc/sudoers.d/casper" ] && run rm -f "$r/etc/sudoers.d/casper"
+	run rm -f "$r/etc/sudoers.d/vesper-live" "$r/usr/lib/systemd/system/vesper-live-activate.service" "$r/etc/systemd/system/graphical.target.wants/vesper-live-activate.service" "$r/usr/lib/vesper/vesper-live-activate"
+	# a stale live machine-id would be shared by every install: let systemd make a new one on first boot
+	[ -d "$r/etc" ] && run sh -c ": > '$r/etc/machine-id'"
+	run mkdir -p "$r/etc/default"
+	if [ -f "$r/etc/default/grub" ]; then
+		run sed -i -E 's/\bboot=casper\b//g; s/\s+---//' "$r/etc/default/grub"
+		grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' "$r/etc/default/grub" || echo 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"' >> "$r/etc/default/grub"
+	else
+		run sh -c "printf 'GRUB_DISTRIBUTOR=VesperOS\nGRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\"\nGRUB_TIMEOUT=5\n' > '$r/etc/default/grub'"
+	fi
 }
 
 # ---------------------------------------------------------------- keep-home
@@ -244,7 +276,7 @@ swap_root() { # R ROOTFS ROOT_UUID
 	before=$(home_fingerprint "$r")
 	confirm "This replaces the VesperOS 4 system on $r with VesperOS NEXT. /home is kept as it is."
 	if [ "$DRY" -eq 1 ]; then
-		log "plan: keep /home, /var/lib/machines, /var/lib/flatpak, /root; clear every other top-level entry; unpack $src; restore user/Wi-Fi/settings/Flatpak list; fresh GRUB; delete /vesper-next-stage"
+		log "plan: keep /home, /var/lib/machines, /var/lib/flatpak, /root; clear every other top-level entry; unpack $src; restore user/Wi-Fi/settings/Flatpak list; remove casper/live leftovers and rebuild the initramfs; fresh GRUB; delete /vesper-next-stage"
 		clear_old_system "$r"; unpack_rootfs "$src" "$r"; return 0
 	fi
 	salvage_old_etc "$r"
@@ -254,6 +286,7 @@ swap_root() { # R ROOTFS ROOT_UUID
 	mkdir -p "$r/var/lib/vesper/migrate"
 	if [ "$mig" -eq 1 ]; then acct="$r/home/.vesper-migrate/account"; else acct=$(users_from_old_etc "$r"); fi
 	restore_accounts "$r" "$acct"
+	unlive_files "$r"
 	if [ "$mig" -eq 1 ]; then
 		restore_wifi "$r" "$r/home/.vesper-migrate/network"
 		mkdir -p "$r/etc/vesper/migrated-from-4"
@@ -284,7 +317,13 @@ install_bootloader() { # R  (real installs only)
 	local r=$1
 	for d in dev proc sys run; do mount --rbind "/$d" "$r/$d"; done
 	[ -d /sys/firmware/efi ] && { mkdir -p "$r/boot/efi"; grep -q ' /boot/efi ' /proc/mounts || true; }
-	chroot "$r" /bin/sh -c 'systemd-sysusers; systemd-tmpfiles --create; dconf update; plymouth-set-default-theme vesper; update-initramfs -u -k all'
+	chroot "$r" /bin/sh -c 'systemd-sysusers; systemd-tmpfiles --create; dconf update
+		dpkg --purge --force-depends casper lupin-casper 2>/dev/null || true
+		update-alternatives --set default.plymouth /usr/share/plymouth/themes/vesper/vesper.plymouth 2>/dev/null || true
+		update-initramfs -u -k all'
+	if chroot "$r" dpkg -s casper >/dev/null 2>&1 || chroot "$r" sh -c 'ls /usr/share/initramfs-tools/scripts/casper* /etc/casper.conf' >/dev/null 2>&1; then
+		die "live-boot leftovers (casper) are still in the target; stopping before the bootloader"
+	fi
 	if [ -d /sys/firmware/efi ]; then
 		chroot "$r" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=VesperOS --recheck
 	else
@@ -348,7 +387,7 @@ fresh() {
 	run mount "$rec" "$MNT/recovery"
 	unpack_rootfs "$ROOTFS" "$MNT"
 	if [ "$DRY" -eq 1 ]; then
-		log "[dry-run] would write fstab/crypttab by UUID, install GRUB (bootloader-id VesperOS), freeze kernel+recovery initramfs into VESPER_RECOVERY, mark OOBE pending"
+		log "[dry-run] would write fstab/crypttab by UUID, remove casper and the live user/auto-login, rebuild the initramfs, install GRUB (bootloader-id VesperOS) without boot=casper, freeze kernel+recovery initramfs into VESPER_RECOVERY, mark OOBE pending"
 		return 0
 	fi
 	{
@@ -365,6 +404,7 @@ fresh() {
 			echo "vesper-home UUID=$(blkid -s UUID -o value "$home") none luks,discard"
 		} > "$MNT/etc/crypttab"
 	fi
+	unlive_files "$MNT"
 	mkdir -p "$MNT/var/lib/vesper"; touch "$MNT/var/lib/vesper/oobe-pending"
 	echo beta > "$MNT/etc/vesper/update-channel"
 	ROOT_DEV=$root install_bootloader "$MNT"

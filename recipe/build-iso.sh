@@ -12,7 +12,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=${1:?usage: $0 WORKDIR OUT.iso}
 ISO=${2:?usage: $0 WORKDIR OUT.iso}
 COMP=${VESPER_SQUASH_COMP:-xz}
-VERSION=5.0.0-alpha1
+VERSION=5.0.0-alpha2
 LABEL=VESPEROS_NEXT
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 step() { printf '==> %s\n' "$*"; }

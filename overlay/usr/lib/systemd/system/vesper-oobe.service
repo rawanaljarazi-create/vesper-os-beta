@@ -1,7 +1,10 @@
 [Unit]
 Description=VesperOS first-boot setup (OOBE)
 ConditionPathExists=/var/lib/vesper/oobe-pending
-After=systemd-user-sessions.service vespercore-setup.service plymouth-quit-wait.service vesper-next-firstboot.service
+# Not After=plymouth-quit-wait.service: gdm (which Before= us orders behind) is what quits Plymouth,
+# and plymouth-quit-wait only finishes once Plymouth has quit, so that ordering is a boot-time deadlock
+# whenever the splash is running. We stop Plymouth ourselves, right before taking tty1.
+After=systemd-user-sessions.service vespercore-setup.service plymouth-start.service vesper-next-firstboot.service
 Wants=vespercore-setup.service
 Before=display-manager.service
 Conflicts=getty@tty1.service
@@ -13,6 +16,7 @@ PAMName=login
 TTYPath=/dev/tty1
 StandardInput=tty
 Environment=XDG_SESSION_TYPE=wayland
+ExecStartPre=-+/usr/bin/plymouth quit
 ExecStart=/usr/bin/cage -d -s -- /usr/bin/vesper-oobe
 Restart=no
 
