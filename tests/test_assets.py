@@ -37,7 +37,8 @@ if p.found:
 aside = re.search(r"\.aside\s*\{([^}]*)\}", css).group(1)
 check(not re.search(r"background|box-shadow|border|text-shadow|var\(--accent\)", aside), "the .aside style is highlighted: " + aside)
 order = [m for m in re.findall(r'<section id="(\w+)"', html)]
-check(order == ["welcome", "account", "network", "extras", "ready"], "OOBE step order: %s" % order)
+check(order == ["welcome", "account", "network", "ready"], "OOBE step order: %s" % order)
+check(not re.search(r"extras|fp-on|snap-on|pair-on", html + open(os.path.join(OV, "usr/share/vesper-oobe/oobe.js")).read()), "Phase 1 OOBE must not show the unbuilt Extras page")
 check("wallpaper-blur.jpg" in css and "backdrop-filter" in css, "blurred wallpaper backdrop missing")
 for k, v in pal.items():
     if k in ("BG0", "BG1", "BG2", "FG", "MUTED", "ACCENT", "BORDER"):
@@ -73,4 +74,4 @@ check("vesper-shell@vesperos.org" in dconf and "/usr/share/vesper/wallpaper.png"
 
 if errs:
     print("\n".join("FAIL: " + e for e in errs)); sys.exit(1)
-print("ok: OOBE (exact plain line on page 1, 5 steps, real palette, blurred real wallpaper), Plymouth (%d images, LUKS prompt), Vesper Shell blur" % len(os.listdir(pd)))
+print("ok: OOBE (exact plain line on page 1, 4 steps, real palette, blurred real wallpaper), Plymouth (%d images, LUKS prompt), Vesper Shell blur" % len(os.listdir(pd)))

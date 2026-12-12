@@ -1,6 +1,6 @@
 // vesper-oobe front end. Talks to the GTK host through window.webkit.messageHandlers.vesper.
 "use strict";
-const ORDER = ["welcome", "account", "network", "extras", "ready"];
+const ORDER = ["welcome", "account", "network", "ready"];
 let cur = 0, migrated = null, pending = {}, seq = 0;
 
 function host(op, args) {
@@ -14,8 +14,7 @@ function host(op, args) {
 }
 // Preview data when opened in a plain browser (design review only).
 const PREVIEW = { state: { ok: true, result: { migrated_user: null } },
-  wifi: { ok: true, result: [{ ssid: "Home", signal: 82, secure: true }, { ssid: "Cafe", signal: 40, secure: false }] },
-  fingerprint: { ok: true, result: { reader: false } } };
+  wifi: { ok: true, result: [{ ssid: "Home", signal: 82, secure: true }, { ssid: "Cafe", signal: 40, secure: false }] } };
 window.vesperReply = (id, json) => {
   const p = pending[id]; if (!p) return; delete pending[id];
   const r = JSON.parse(json); r.ok ? p.resolve(r.result) : p.reject(new Error(r.error || "failed"));
@@ -78,13 +77,4 @@ async function join() {
 }
 $("net-join").onclick = join;
 
-host("fingerprint").then(f => {
-  $("fp-status").textContent = f.reader ? "Reader found. You'll enroll a finger the first time you open Settings → Users." : "No supported reader found. You can add one later.";
-  $("fp-on").checked = !!f.reader; $("fp-on").disabled = !f.reader;
-}).catch(() => { $("fp-status").textContent = "No supported reader found."; $("fp-on").disabled = true; });
-
-$("extras-next").onclick = async () => {
-  try { await host("extras", { fingerprint: $("fp-on").checked, snapshots: $("snap-on").checked, pairing: $("pair-on").checked }); } catch (e) {}
-  show(cur + 1);
-};
 $("finish").onclick = async () => { $("finish").disabled = true; try { await host("finish"); } catch (e) { $("finish").disabled = false; } };

@@ -10,7 +10,7 @@
 <div class="backdrop" aria-hidden="true"></div>
 <main class="card" id="card">
   <header class="steps" aria-label="Setup progress">
-    <span data-step="welcome" class="on"></span><span data-step="account"></span><span data-step="network"></span><span data-step="extras"></span><span data-step="ready"></span>
+    <span data-step="welcome" class="on"></span><span data-step="account"></span><span data-step="network"></span><span data-step="ready"></span>
   </header>
 
   <section id="welcome" class="page active">
@@ -49,21 +49,11 @@
     <footer><button data-back>Back</button><button class="primary" data-next id="net-next">Continue</button></footer>
   </section>
 
-  <section id="extras" class="page">
-    <h2>Extras</h2>
-    <div class="row"><div><h3>Fingerprint login</h3><p class="muted" id="fp-status">Checking for a fingerprint reader…</p></div>
-      <label class="switch"><input type="checkbox" id="fp-on"><span></span></label></div>
-    <div class="row"><div><h3>Automatic snapshots</h3><p class="muted">Daily and before every update. Roll back from Settings or recovery.</p></div>
-      <label class="switch"><input type="checkbox" id="snap-on" checked><span></span></label></div>
-    <div class="row"><div><h3>Phone pairing</h3><p class="muted">Files and notifications between your phone and VesperOS.</p></div>
-      <label class="switch"><input type="checkbox" id="pair-on" checked><span></span></label></div>
-    <footer><button data-back>Back</button><button class="primary" id="extras-next">Continue</button></footer>
-  </section>
 
   <section id="ready" class="page">
     <img class="logo" src="logo.png" alt="">
     <h1>Your evening desktop is ready</h1>
-    <p class="lead">VesperOS NEXT is set up. Settings, snapshots, containers and recovery are all in Vesper Settings.</p>
+    <p class="lead">VesperOS NEXT is set up. Settings, containers and recovery are all in Vesper Settings.</p>
     <footer><span></span><button class="primary" id="finish">Start using VesperOS</button></footer>
   </section>
 </main>
