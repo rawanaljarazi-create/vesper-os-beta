@@ -1,0 +1,6 @@
+[Unit]
+Description=VesperCore services (VesperOS NEXT)
+Wants=vespercore-bus.service vespercore-settings.service vespercore-snapshots.service vespercore-containers.service vespercore-backups.service vespercore-pairing.service vespercore-recovery.service vespercore-setup.service
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,165 @@
+#!/bin/sh
+# vesper-update (VesperOS 5.x / NEXT) — update in place, never across bases.
+#
+# Same commands as VesperOS 4.x. The difference: 5.x is Ubuntu + systemd, so an
+# update is a snapshot followed by apt from the VesperOS archive, and the
+# updater refuses any release that is not VESPER_BASE=ubuntu / VESPER_MAJOR=5.
+# 4.x (Alpine) installs carry the mirror-image guard (4.0.10 and later).
+set -eu
+
+SCRIPT_VERSION="5.0.0-beta1"
+STABLE_REPO="rawanaljarazi-create/vesper-os"
+BETA_REPO="rawanaljarazi-create/vesper-os-beta"
+RELEASE_FILE="${VESPER_RELEASE_FILE:-/etc/vesper-release}"
+CHANNEL_FILE="${VESPER_UPDATE_CHANNEL_FILE:-/etc/vesper/update-channel}"
+RELEASES_JSON="${VESPER_RELEASES_JSON:-}"   # tests: use a local releases list
+WORKDIR="${VESPER_UPDATE_WORKDIR:-/var/tmp/vesper-update}"
+WANT_BASE=ubuntu
+WANT_MAJOR=5
+
+die() { printf 'vesper-update: %s\n' "$*" >&2; exit 1; }
+log() { printf '==> %s\n' "$*"; }
+
+usage() {
+	cat <<USAGE
+vesper-update $SCRIPT_VERSION — update VesperOS 5 without erasing the disk
+
+  vesper-update                 Snapshot, then install the latest 5.x release
+  vesper-update --check         Show installed vs latest; change nothing
+  vesper-update --yes           Skip the confirmation prompt
+  vesper-update --channel [beta|stable]
+  vesper-update --list-versions List 5.x releases on stable and beta
+  vesper-update --rollback [snapshot]
+                                Roll back to a snapshot (newest pre-update one by default)
+  vesper-update --help
+
+4.x (Alpine) and 5.x (Ubuntu) never cross-update. To move a 4.x install to 5,
+run vesper-prepare-next on VesperOS 4.0.10 or later.
+USAGE
+}
+
+# Read KEY from a key=value file without sourcing it.
+field() {
+	sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n1 | sed 's/^"//; s/"$//'
+}
+
+# Refuse to run on anything that is not a 5.x Ubuntu-based VesperOS.
+guard_installed() {
+	[ -f "$RELEASE_FILE" ] || die "no $RELEASE_FILE: this is not VesperOS 5 (4.x installs use their own vesper-update)"
+	_b=$(field "$RELEASE_FILE" VESPER_BASE)
+	_m=$(field "$RELEASE_FILE" VESPER_MAJOR)
+	[ "$_b" = "$WANT_BASE" ] || die "installed base is '$_b', this updater only handles VESPER_BASE=$WANT_BASE"
+	[ "$_m" = "$WANT_MAJOR" ] || die "installed major is '$_m', this updater only handles VESPER_MAJOR=$WANT_MAJOR"
+	INSTALLED=$(field "$RELEASE_FILE" VERSION_ID)
+}
+
+# release_ok BASE MAJOR — may a release with this marker be installed here?
+release_ok() {
+	[ "$1" = "$WANT_BASE" ] && [ "$2" = "$WANT_MAJOR" ]
+}
+
+channel() {
+	_c=$(cat "$CHANNEL_FILE" 2>/dev/null || true)
+	case "$_c" in stable|beta) printf '%s' "$_c" ;; *) printf beta ;; esac
+}
+
+repo_for() { if [ "$1" = stable ]; then printf '%s' "$STABLE_REPO"; else printf '%s' "$BETA_REPO"; fi; }
+
+# Print "tag<TAB>base<TAB>major" for every release in a GitHub releases JSON.
+# The base marker is read from the release body (VESPER_BASE=..., VESPER_MAJOR=...).
+# Releases without a marker are classified from the tag: v4.* and older are alpine.
+list_releases() {
+	python3 - "$1" <<'PY'
+import json, re, sys
+for r in json.load(open(sys.argv[1])):
+    if r.get("draft"):
+        continue
+    tag, body = r.get("tag_name", ""), r.get("body") or ""
+    b = re.search(r"VESPER_BASE=(\w+)", body)
+    m = re.search(r"VESPER_MAJOR=(\d+)", body)
+    t = re.match(r"v?(\d+)", tag)
+    major = m.group(1) if m else (t.group(1) if t else "0")
+    base = b.group(1) if b else ("alpine" if int(major) <= 4 else "unknown")
+    print("%s\t%s\t%s" % (tag, base, major))
+PY
+}
+
+fetch_releases() {
+	if [ -n "$RELEASES_JSON" ]; then
+		cp "$RELEASES_JSON" "$WORKDIR/releases.json"
+		return
+	fi
+	curl -fsSL -A "vesper-update/$SCRIPT_VERSION" \
+		"https://api.github.com/repos/$1/releases?per_page=100" -o "$WORKDIR/releases.json" \
+		|| die "could not reach GitHub releases for $1"
+}
+
+TAB=$(printf '\t')
+
+# Highest eligible 5.x tag (others are filtered out by release_ok).
+latest_eligible() {
+	list_releases "$WORKDIR/releases.json" | while IFS="$TAB" read -r t b m; do
+		if release_ok "$b" "$m"; then printf '%s\n' "$t"; else printf 'vesper-update: skipping %s (VESPER_BASE=%s VESPER_MAJOR=%s)\n' "$t" "$b" "$m" >&2; fi
+	done | sed 's/^v//' | sort -V | tail -n1
+}
+
+CHECK=0 YES=0 ROLLBACK=0 ROLLBACK_TO="" LIST=0
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--check) CHECK=1 ;;
+		--yes|-y) YES=1 ;;
+		--list-versions) LIST=1 ;;
+		--channel)
+			case "${2:-}" in
+				beta|stable)
+					[ "$(id -u)" -eq 0 ] || die "switching channel needs root (sudo vesper-update --channel $2)"
+					mkdir -p "$(dirname "$CHANNEL_FILE")"; printf '%s\n' "$2" > "$CHANNEL_FILE"; log "channel: $2"; exit 0 ;;
+				*) channel; echo; exit 0 ;;
+			esac ;;
+		--rollback) ROLLBACK=1; if [ $# -gt 1 ] && [ "${2#-}" = "$2" ]; then ROLLBACK_TO=$2; shift; fi ;;
+		--help|-h) usage; exit 0 ;;
+		*) die "unknown option: $1 (see --help)" ;;
+	esac
+	shift
+done
+
+guard_installed
+mkdir -p "$WORKDIR"
+
+if [ "$ROLLBACK" -eq 1 ]; then
+	if [ -z "$ROLLBACK_TO" ]; then
+		ROLLBACK_TO=$(vesper-core call snapshots list | python3 -c 'import json,sys; s=[x for x in json.load(sys.stdin)["snapshots"] if x.endswith("-pre-update")]; print(s[-1] if s else "")')
+		[ -n "$ROLLBACK_TO" ] || die "no pre-update snapshot found (vesper-core call snapshots list)"
+	fi
+	log "scheduling rollback to snapshot $ROLLBACK_TO (applied from recovery on next boot)"
+	exec vesper-core call snapshots rollback "{\"name\": \"$ROLLBACK_TO\"}"
+fi
+
+CH=$(channel)
+REPO=$(repo_for "$CH")
+fetch_releases "$REPO"
+if [ "$LIST" -eq 1 ]; then
+	list_releases "$WORKDIR/releases.json" | while IFS="$TAB" read -r t b m; do
+		if release_ok "$b" "$m"; then printf '  %s\n' "$t"; else printf '  %s  (VesperOS %s.x on %s, not installable here)\n' "$t" "$m" "$b"; fi
+	done
+	exit 0
+fi
+LATEST=$(latest_eligible)
+log "channel $CH ($REPO); installed $INSTALLED; latest 5.x ${LATEST:-none}"
+[ -n "$LATEST" ] || { log "no VesperOS 5 release on $CH yet"; exit 0; }
+if [ "$LATEST" = "$INSTALLED" ]; then log "already up to date"; exit 0; fi
+[ "$CHECK" -eq 1 ] && exit 0
+
+[ "$(id -u)" -eq 0 ] || die "run as root: sudo vesper-update"
+if [ "$YES" -ne 1 ]; then
+	[ -t 0 ] || die "refusing to update without --yes (stdin is not a terminal)"
+	printf 'Update VesperOS %s -> %s? [y/N] ' "$INSTALLED" "$LATEST"; read -r a
+	case "$a" in y|Y|yes) ;; *) die "aborted" ;; esac
+fi
+log "snapshot before update"
+vesper-core call snapshots create '{"label": "pre-update"}' >/dev/null
+log "installing $LATEST from the VesperOS archive"
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get -y full-upgrade
+DEBIAN_FRONTEND=noninteractive apt-get -y install "vesperos-next=$LATEST*" || die "vesperos-next $LATEST not in the archive yet; system packages were still upgraded"
+log "done — reboot to finish. Roll back any time: sudo vesper-update --rollback"

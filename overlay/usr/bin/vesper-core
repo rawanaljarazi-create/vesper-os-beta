@@ -1,0 +1,60 @@
+#!/usr/bin/python3
+"""vesper-core — VesperCore status and calls.
+
+  vesper-core status              services, bus state, unit state
+  vesper-core caps                what this user may do
+  vesper-core call SVC METHOD [JSON-args]
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.environ.get("VESPERCORE_LIB", "/usr/lib/vespercore"))
+from vespercore import SOCKET, VERSION  # noqa: E402
+from vespercore.client import BusError, Client  # noqa: E402
+
+
+def unit_state(name):
+    if not shutil.which("systemctl"):
+        return "-"
+    p = subprocess.run(["systemctl", "is-active", "vespercore-%s.service" % name],
+                       capture_output=True, text=True)
+    return p.stdout.strip() or "unknown"
+
+
+def main(argv):
+    cmd = argv[0] if argv else "status"
+    try:
+        c = Client(SOCKET)
+    except OSError as e:
+        print("vesper-core: bus not reachable at %s (%s)" % (SOCKET, e.strerror), file=sys.stderr)
+        print("  try: systemctl status vespercore-bus.service", file=sys.stderr)
+        return 3
+    try:
+        if cmd == "status":
+            svcs = c.list()
+            print("VesperCore %s — bus %s" % (VERSION, SOCKET))
+            for name, info in sorted(svcs.items()):
+                print("  %-11s %-8s unit:%-9s %s" % (name, "online" if info["online"] else "OFFLINE",
+                                                     unit_state(name), ", ".join(info["methods"])))
+        elif cmd == "caps":
+            me = c.whoami()
+            print("%s (uid %d): %s" % (me["user"], me["uid"], " ".join(me["caps"]) or "(none)"))
+        elif cmd == "call" and len(argv) >= 3:
+            args = json.loads(argv[3]) if len(argv) > 3 else {}
+            print(json.dumps(c.call(argv[1], argv[2], **args), indent=2))
+        else:
+            print(__doc__.strip())
+            return 2
+    except BusError as e:
+        print("vesper-core: %s" % e, file=sys.stderr)
+        return 1
+    finally:
+        c.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,8 @@
+[Unit]
+Description=VesperOS automatic system snapshot
+Requires=vespercore-snapshots.service
+After=vespercore-snapshots.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/vesper-core call snapshots create "{\"label\": \"auto\"}"

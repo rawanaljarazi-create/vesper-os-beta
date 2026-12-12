@@ -1,0 +1,48 @@
+#!/bin/sh
+# VesperOS NEXT one-shot first boot after a keep-home upgrade from 4.x.
+#  - makes sure /vesper-next-stage and the temporary GRUB entry are gone
+#  - reinstalls Flatpak apps from the 4.x list (already-present ones are skipped)
+#  - removes /home/.vesper-migrate once everything was imported
+set -u
+R="${VESPER_ROOT:-}"
+LOG="$R/var/log/vesper/next-firstboot.log"
+mkdir -p "$(dirname "$LOG")"
+exec >>"$LOG" 2>&1
+echo "== vesper-next-firstboot $(date -u +%FT%TZ)"
+ok=1
+
+if [ -e "$R/vesper-next-stage" ]; then
+	echo "stage dir still present, removing"
+	rm -rf --one-file-system -- "$R/vesper-next-stage" || ok=0
+fi
+[ -e "$R/vesper-next-stage" ] && ok=0
+if grep -qs 'VESPER-NEXT-STAGE' "$R/boot/grub/grub.cfg"; then
+	echo "temporary GRUB entry found, regenerating grub.cfg"
+	if [ -z "$R" ]; then update-grub || ok=0; else ok=0; fi
+fi
+
+list="$R/var/lib/vesper/migrate/flatpak-apps.txt"
+if [ -s "$list" ]; then
+	if [ -z "$R" ] && command -v flatpak >/dev/null; then
+		flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+		installed=$(flatpak list --system --app --columns=application 2>/dev/null)
+		while read -r app; do
+			[ -n "$app" ] || continue
+			echo "$installed" | grep -qx "$app" && continue
+			flatpak install --system -y --noninteractive flathub "$app" || { echo "flatpak: $app failed (kept in list)"; ok=0; }
+		done < "$list"
+	else
+		echo "flatpak not available here; list kept"
+		[ -z "$R" ] && ok=0
+	fi
+fi
+
+if [ "$ok" -eq 1 ]; then
+	rm -rf --one-file-system -- "$R/home/.vesper-migrate"
+	rm -f "$R/var/lib/vesper/migrate/pending"
+	echo "migration complete; /home/.vesper-migrate removed"
+	[ -z "$R" ] && systemctl disable vesper-next-firstboot.service 2>/dev/null
+else
+	echo "something was left over; will try again next boot (migration data kept)"
+fi
+exit 0

@@ -1,0 +1,12 @@
+/* Vesper Shell — evening palette (BG0 #0c1117, BG2 #1c252c, FG #d7dee6, ACCENT #7dd3fc) */
+#panel.vesper-panel { background-color: rgba(12, 17, 23, 0.55); }
+#panel.vesper-panel .panel-button { color: #d7dee6; border-radius: 10px; }
+#panel.vesper-panel .panel-button:hover,
+#panel.vesper-panel .panel-button:active { background-color: rgba(125, 211, 252, 0.12); }
+.dash-background { background-color: rgba(20, 26, 32, 0.55); border: 1px solid rgba(42, 51, 60, 0.8); border-radius: 18px; }
+.search-entry { background-color: rgba(28, 37, 44, 0.75); color: #d7dee6; border: 1px solid #2a333c; }
+.search-entry:focus { border-color: #7dd3fc; }
+.quick-settings, .calendar, .message-list { background-color: rgba(20, 26, 32, 0.92); color: #d7dee6; }
+.quick-toggle:checked { background-color: #7dd3fc; color: #0c1117; }
+.app-well-app.app-folder, .overview-tile:hover .overview-icon { background-color: rgba(125, 211, 252, 0.10); }
+.workspace-thumbnail-indicator { border-color: #7dd3fc; }

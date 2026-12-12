@@ -1,0 +1,20 @@
+#!/bin/sh
+# Adds the standalone VesperOS Recovery entry. It boots the recovery partition's
+# own frozen kernel, so it works even when the main system cannot boot.
+set -e
+cat <<'EOF'
+menuentry "VesperOS Recovery" --id vesper-recovery {
+	insmod part_gpt
+	insmod ext2
+	search --no-floppy --label --set=root VESPER_RECOVERY
+	if [ -f /vmlinuz ]; then
+		linux /vmlinuz vesper.recovery=1 quiet loglevel=3
+		initrd /initrd.img
+	else
+		# upgraded-in-place installs keep recovery in /recovery on the root partition
+		search --no-floppy --file --set=root /recovery/vmlinuz
+		linux /recovery/vmlinuz vesper.recovery=1 quiet loglevel=3
+		initrd /recovery/initrd.img
+	fi
+}
+EOF

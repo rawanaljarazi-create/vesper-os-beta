@@ -1,0 +1,5 @@
+NAME="VesperOS"
+ID=vesperos
+VESPER_BASE=alpine
+VESPER_MAJOR=4
+VERSION_ID="4.0.10"

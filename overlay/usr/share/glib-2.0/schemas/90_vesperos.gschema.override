@@ -1,0 +1,7 @@
+[org.gnome.desktop.background]
+picture-uri='file:///usr/share/vesper/wallpaper.png'
+picture-uri-dark='file:///usr/share/vesper/wallpaper.png'
+primary-color='#0c1117'
+
+[org.gnome.desktop.interface]
+color-scheme='prefer-dark'

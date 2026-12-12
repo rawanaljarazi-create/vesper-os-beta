@@ -1,0 +1,209 @@
+#!/bin/sh
+# vesper-prepare-next — get a VesperOS 4 install ready for VesperOS NEXT (5.x)
+# without erasing anything. Ships with VesperOS 4.0.10.
+#
+#   doas vesper-prepare-next              USB mode: export metadata to /home/.vesper-migrate
+#   doas vesper-prepare-next --grub --iso FILE
+#                                          No-USB mode: also stage the NEXT installer in
+#                                          /vesper-next-stage and add a one-time GRUB entry
+#                                          that loads it entirely into RAM (toram)
+#   doas vesper-prepare-next --cancel      remove the stage dir, GRUB entry and export
+#   --dry-run  show what would happen      --yes  no prompts
+#
+# /home is never modified. Only /home/.vesper-migrate is created (small text files).
+set -eu
+
+VERSION="4.0.10"
+ROOT="${VESPER_PREPARE_ROOT:-}"            # tests: act on a fake root
+MODE=usb ISO="" DRY=0 YES=0 CANCEL=0
+MIN_RAM_KB=3500000                         # toram: squashfs (~2.5-3 GB) must fit in RAM
+
+die() { printf 'vesper-prepare-next: %s\n' "$*" >&2; exit 1; }
+log() { printf '==> %s\n' "$*"; }
+run() { if [ "$DRY" -eq 1 ]; then printf '   [dry-run] %s\n' "$*"; else "$@"; fi; }
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--usb) MODE=usb ;;
+		--grub) MODE=grub ;;
+		--iso) ISO=$2; shift ;;
+		--cancel) CANCEL=1 ;;
+		--dry-run) DRY=1 ;;
+		--yes|-y) YES=1 ;;
+		-h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+		*) die "unknown option: $1" ;;
+	esac
+	shift
+done
+
+MIG="$ROOT/home/.vesper-migrate"
+STAGE="$ROOT/vesper-next-stage"
+GRUBCFG="$ROOT/boot/grub/grub.cfg"
+
+field() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n1 | sed 's/^"//; s/"$//'; }
+
+remove_grub_block() {
+	[ -f "$GRUBCFG" ] || return 0
+	if grep -q 'BEGIN VESPER-NEXT-STAGE' "$GRUBCFG"; then
+		run sed -i '/### BEGIN VESPER-NEXT-STAGE/,/### END VESPER-NEXT-STAGE/d' "$GRUBCFG"
+	fi
+}
+
+if [ "$CANCEL" -eq 1 ]; then
+	log "cancelling: removing stage dir, GRUB entry and /home/.vesper-migrate"
+	remove_grub_block
+	run rm -rf "$STAGE" "$MIG"
+	exit 0
+fi
+
+# ---- preflight -------------------------------------------------------------
+if [ -z "$ROOT" ]; then
+	[ "$(id -u)" -eq 0 ] || die "run as root: doas vesper-prepare-next"
+fi
+osr="$ROOT/etc/os-release"
+[ "$(field "$osr" ID)" = vesperos ] || die "this is not VesperOS"
+case "$(field "$osr" ID_LIKE)" in *alpine*) ;; *) die "this tool runs on VesperOS 4 (Alpine); 5.x is already NEXT" ;; esac
+VER4=$(field "$osr" VERSION_ID)
+log "VesperOS $VER4 -> VesperOS NEXT preparation ($MODE mode)"
+
+[ -d "$ROOT/home" ] || die "/home not found"
+home_sep=no
+grep -qs ' /home ' "$ROOT/proc/mounts" && home_sep=yes
+rootfs=$(awk '$2=="/"{print $3}' "$ROOT/proc/mounts" 2>/dev/null | tail -n1)
+log "layout: root fs ${rootfs:-unknown}, separate /home partition: $home_sep"
+
+avail_kb=$(df -Pk "$ROOT/" | awk 'NR==2{print $4}')
+ram_kb=$(awk '/^MemTotal:/{print $2}' "$ROOT/proc/meminfo" 2>/dev/null || echo 0)
+log "free space on /: $((avail_kb / 1024)) MB, RAM: $((ram_kb / 1024)) MB"
+[ "$avail_kb" -gt 65536 ] || die "need at least 64 MB free on / for the export"
+
+if [ "$MODE" = grub ]; then
+	[ -n "$ISO" ] || die "--grub needs --iso FILE (the VesperOS NEXT installer ISO)"
+	[ -e "$ISO" ] || die "ISO not found: $ISO"
+	if [ -d "$ISO" ]; then need_kb=$(du -sk "$ISO" | cut -f1); else need_kb=$(( $(wc -c < "$ISO") / 1024 )); fi
+	need_kb=$((need_kb + 512000))
+	[ "$avail_kb" -gt "$need_kb" ] || die "staging needs $((need_kb / 1024)) MB free on /, have $((avail_kb / 1024)) MB (use USB mode instead)"
+	[ "$ram_kb" -ge "$MIN_RAM_KB" ] || die "no-USB mode loads the installer into RAM and needs about $((MIN_RAM_KB / 1024)) MB; use USB mode"
+fi
+
+if [ "$YES" -ne 1 ] && [ "$DRY" -ne 1 ]; then
+	[ -t 0 ] || die "refusing without --yes (stdin is not a terminal)"
+	printf 'Export settings to /home/.vesper-migrate%s? Your files are not touched. [y/N] ' "$([ "$MODE" = grub ] && echo ' and stage the installer')"
+	read -r a; case "$a" in y|Y|yes) ;; *) die "aborted" ;; esac
+fi
+
+# ---- export (small metadata only) ------------------------------------------
+if [ "$DRY" -eq 1 ]; then
+	log "[dry-run] would export: users/UID/GID + password hashes, Wi-Fi (NetworkManager + iwd), Flatpak apps, /etc/vesper, container list -> $MIG"
+else
+	rm -rf "$MIG"
+	mkdir -p "$MIG/account" "$MIG/network" "$MIG/flatpak" "$MIG/vesper" "$MIG/containers"
+	chmod 700 "$MIG"
+	# users: name uid gid gecos home shell groups
+	awk -F: '$3>=1000 && $3<60000 {print $1":"$3":"$4":"$5":"$6":"$7}' "$ROOT/etc/passwd" | while IFS=: read -r n u g c h s; do
+		grps=$(awk -F: -v u="$n" '{k=split($4,m,","); for(i=1;i<=k;i++) if(m[i]==u) print $1}' "$ROOT/etc/group" | paste -sd, -)
+		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$u" "$g" "$c" "$h" "$s" "$grps"
+	done > "$MIG/account/users.tsv"
+	: > "$MIG/account/shadow"; chmod 600 "$MIG/account/shadow"
+	cut -f1 "$MIG/account/users.tsv" | while read -r n; do
+		grep "^$n:" "$ROOT/etc/shadow" >> "$MIG/account/shadow" 2>/dev/null || true
+	done
+	# Wi-Fi
+	if [ -d "$ROOT/etc/NetworkManager/system-connections" ]; then
+		cp -a "$ROOT/etc/NetworkManager/system-connections" "$MIG/network/"
+	fi
+	if [ -d "$ROOT/var/lib/iwd" ]; then
+		mkdir -p "$MIG/network/iwd"
+		cp -a "$ROOT"/var/lib/iwd/*.psk "$MIG/network/iwd/" 2>/dev/null || true
+	fi
+	chmod -R go-rwx "$MIG/network"
+	# Flatpak
+	if [ -z "$ROOT" ] && command -v flatpak >/dev/null 2>&1; then
+		flatpak list --app --columns=application 2>/dev/null | sort -u > "$MIG/flatpak/apps.txt" || true
+		flatpak remotes --columns=name,url 2>/dev/null > "$MIG/flatpak/remotes.txt" || true
+	elif [ -d "$ROOT/var/lib/flatpak/app" ]; then
+		ls "$ROOT/var/lib/flatpak/app" > "$MIG/flatpak/apps.txt"
+	else
+		: > "$MIG/flatpak/apps.txt"
+	fi
+	# Vesper settings
+	[ -d "$ROOT/etc/vesper" ] && cp -a "$ROOT/etc/vesper/." "$MIG/vesper/"
+	cp "$osr" "$MIG/vesper/os-release-4"
+	cp "$ROOT/etc/hostname" "$MIG/vesper/hostname" 2>/dev/null || true
+	# Containers: definitions only; the machines stay in /var/lib/machines and are kept by the installer
+	if [ -d "$ROOT/var/lib/machines" ]; then
+		for m in "$ROOT"/var/lib/machines/*/; do
+			[ -d "$m" ] || continue
+			n=$(basename "$m"); echo "$n" >> "$MIG/containers/machines.txt"
+			for f in "$m".vesper* "$ROOT/var/lib/machines/.$n".*; do
+				[ -f "$f" ] && cp "$f" "$MIG/containers/$n.$(basename "$f" | sed 's/^\.//')" || true
+			done
+		done
+	fi
+	[ -f "$MIG/containers/machines.txt" ] || : > "$MIG/containers/machines.txt"
+	printf 'from=%s\nhome_partition=%s\nroot_fs=%s\nmode=%s\nprepared_by=vesper-prepare-next %s\n' \
+		"$VER4" "$home_sep" "${rootfs:-unknown}" "$MODE" "$VERSION" > "$MIG/layout.txt"
+	(cd "$MIG" && find . -type f ! -name manifest.sha256 ! -name READY | sed 's|^\./||' | LC_ALL=C sort | while read -r f; do sha256sum "$f"; done > manifest.sha256)
+	touch "$MIG/READY"
+	log "exported $(wc -l < "$MIG/manifest.sha256") files to /home/.vesper-migrate (SHA-256 manifest written)"
+fi
+
+[ "$MODE" = usb ] && { log "USB mode done. Boot the VesperOS NEXT USB and pick 'Upgrade / Keep /home'."; exit 0; }
+
+# ---- no-USB: stage installer + one-time GRUB entry --------------------------
+log "staging the NEXT installer in /vesper-next-stage"
+run mkdir -p "$STAGE/casper"
+if [ -d "$ISO" ]; then
+	src=$ISO
+else
+	src=$(mktemp -d)
+	run mount -o loop,ro "$ISO" "$src"
+fi
+for f in vmlinuz initrd filesystem.squashfs; do
+	[ -f "$src/casper/$f" ] || { [ "$DRY" -eq 1 ] && continue; die "ISO has no casper/$f"; }
+	run cp "$src/casper/$f" "$STAGE/casper/$f"
+done
+[ -d "$ISO" ] || { run umount "$src"; rmdir "$src" 2>/dev/null || true; }
+if [ "$DRY" -ne 1 ]; then
+	(cd "$STAGE/casper" && sha256sum vmlinuz initrd filesystem.squashfs > SHA256SUMS)
+	if [ -f "$src/casper/SHA256SUMS" ] 2>/dev/null; then (cd "$STAGE/casper" && sha256sum -c --quiet "$src/casper/SHA256SUMS") || die "staged files do not match the ISO checksums"; fi
+fi
+
+remove_grub_block
+[ -f "$GRUBCFG" ] || die "no /boot/grub/grub.cfg"
+block=$(cat <<'GRUB'
+### BEGIN VESPER-NEXT-STAGE (added by vesper-prepare-next; removed by the NEXT installer)
+if [ -s /boot/grub/grubenv ]; then load_env -f /boot/grub/grubenv; fi
+if [ "${vesper_next_stage}" = "1" ]; then
+	set vesper_next_stage=0
+	save_env -f /boot/grub/grubenv vesper_next_stage
+	set default="vesper-next-installer"
+	set timeout=5
+fi
+menuentry "VesperOS NEXT installer (Upgrade / Keep /home, runs from RAM)" --id vesper-next-installer {
+	insmod ext2
+	search --no-floppy --file --set=root /vesper-next-stage/casper/vmlinuz
+	linux /vesper-next-stage/casper/vmlinuz boot=casper live-media-path=/vesper-next-stage/casper toram vesper.installer=keep-home quiet splash
+	initrd /vesper-next-stage/casper/initrd
+}
+### END VESPER-NEXT-STAGE
+GRUB
+)
+if [ "$DRY" -eq 1 ]; then
+	log "[dry-run] would insert the one-time GRUB entry after the header of $GRUBCFG"
+else
+	# insert right after the first 'set timeout_style' (or at line 2), so it takes effect before other entries
+	awk -v blk="$block" 'BEGIN{done=0} {print} !done && /^set timeout_style/ {print blk; done=1} END{if(!done) print blk}' "$GRUBCFG" > "$GRUBCFG.vesper-new"
+	mv "$GRUBCFG.vesper-new" "$GRUBCFG"
+	if command -v grub-editenv >/dev/null 2>&1 && [ -z "$ROOT" ]; then
+		grub-editenv /boot/grub/grubenv set vesper_next_stage=1
+	else
+		# plain 1024-byte GRUB environment block
+		{ printf '# GRUB Environment Block\nvesper_next_stage=1\n'; } > "$ROOT/boot/grub/grubenv.tmp"
+		pad=$((1024 - $(wc -c < "$ROOT/boot/grub/grubenv.tmp")))
+		head -c "$pad" /dev/zero | tr '\0' '#' >> "$ROOT/boot/grub/grubenv.tmp"
+		mv "$ROOT/boot/grub/grubenv.tmp" "$ROOT/boot/grub/grubenv"
+	fi
+fi
+log "ready. Reboot: the NEXT installer starts once, from RAM. It removes /vesper-next-stage and this entry when done."
+log "changed your mind? doas vesper-prepare-next --cancel"

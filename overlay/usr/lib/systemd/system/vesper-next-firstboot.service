@@ -1,0 +1,15 @@
+[Unit]
+Description=VesperOS NEXT first boot: finish the 4.x to 5 migration and clean up
+ConditionPathExists=/var/lib/vesper/migrate/pending
+After=local-fs.target network-online.target
+Wants=network-online.target
+Before=display-manager.service vesper-oobe.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/vesper/vesper-next-firstboot
+RemainAfterExit=yes
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target

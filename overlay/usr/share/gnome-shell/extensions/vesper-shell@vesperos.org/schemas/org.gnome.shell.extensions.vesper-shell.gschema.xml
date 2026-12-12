@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.vesper-shell" path="/org/gnome/shell/extensions/vesper-shell/">
+    <key name="blur-radius" type="i"><default>36</default><summary>Gaussian blur radius</summary></key>
+    <key name="blur-brightness" type="d"><default>0.62</default><summary>Blur brightness</summary></key>
+    <key name="blur-panel" type="b"><default>true</default><summary>Blur the top panel</summary></key>
+    <key name="blur-overview" type="b"><default>true</default><summary>Blur the overview backdrop</summary></key>
+    <key name="blur-dash" type="b"><default>true</default><summary>Blur the dash</summary></key>
+    <key name="panel-tint" type="s"><default>'#0c1117'</default><summary>Panel tint</summary></key>
+    <key name="accent" type="s"><default>'#7dd3fc'</default><summary>Accent colour</summary></key>
+  </schema>
+</schemalist>
