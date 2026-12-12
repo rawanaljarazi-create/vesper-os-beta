@@ -1,0 +1,8 @@
+[Unit]
+Description=VesperOS automatic encrypted backup
+Requires=vespercore-backups.service
+After=vespercore-backups.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'T=$(python3 -c "import json;print(json.load(open(\"/etc/vesper/settings.json\")).get(\"backup-target\",\"\"))" 2>/dev/null); [ -n "$T" ] && exec /usr/bin/vesper-core call backups run "{\"target\": \"$T\"}" || echo "backups: no target configured"'

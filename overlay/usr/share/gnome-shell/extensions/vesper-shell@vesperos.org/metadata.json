@@ -1,0 +1,15 @@
+{
+  "uuid": "vesper-shell@vesperos.org",
+  "name": "Vesper Shell",
+  "description": "VesperOS shell layer: evening palette, Gaussian blur on the top panel, overview and dash.",
+  "shell-version": [
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.vesper-shell",
+  "url": "https://github.com/rawanaljarazi-create/vesper-os",
+  "version": 1
+}

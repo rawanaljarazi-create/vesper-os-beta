@@ -1,0 +1,43 @@
+[Unit]
+Description=VesperCore snapshots and rollback
+PartOf=vespercore.target
+Requires=vespercore-bus.service
+After=vespercore-bus.service
+BindsTo=vespercore-bus.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/vespercore/vespercore-service snapshots
+Restart=on-failure
+RestartSec=2
+User=root
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_READ_SEARCH CAP_FOWNER CAP_CHOWN CAP_DAC_OVERRIDE
+ProtectSystem=strict
+ReadWritePaths=-/.snapshots -/var/lib/vesper -/boot/grub
+ProtectHome=read-only
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+PrivateNetwork=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=vespercore.target

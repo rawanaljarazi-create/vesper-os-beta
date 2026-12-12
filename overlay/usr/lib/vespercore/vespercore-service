@@ -1,0 +1,8 @@
+#!/usr/bin/python3
+"""Run one VesperCore service: vespercore-service <name>"""
+import sys
+sys.path.insert(0, "/usr/lib/vespercore")
+from vespercore.services import load
+if len(sys.argv) != 2:
+    raise SystemExit("usage: vespercore-service <name>")
+sys.exit(load(sys.argv[1])().main())

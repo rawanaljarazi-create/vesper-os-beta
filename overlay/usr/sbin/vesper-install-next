@@ -1,0 +1,399 @@
+#!/bin/bash
+# vesper-install-next — VesperOS NEXT (5.x) guided installer back end.
+#
+#   vesper-install-next fresh --disk /dev/X [--encrypt] [--root-size 48G] [--rootfs SRC] [--yes]
+#   vesper-install-next keep-home (--root-dev /dev/X | --target DIR) [--rootfs SRC] [--force] [--yes]
+#   add --dry-run to print the plan and change nothing
+#
+# fresh      GPT: ESP 512M | BOOT 1G | VESPER_RECOVERY 1.5G | ROOT btrfs (@, @snapshots) | HOME ext4
+#            --encrypt puts ROOT and HOME in LUKS2; BOOT and RECOVERY stay readable so
+#            recovery always boots and can unlock the disk itself.
+# keep-home  The VesperOS 4 -> 5 upgrade. /home is never formatted, moved or written:
+#            only the old Alpine system directories around it are cleared, then the
+#            NEXT rootfs is unpacked in place and the user, Wi-Fi, Vesper settings and
+#            Flatpak list are restored from /home/.vesper-migrate (vesper-prepare-next).
+#            /var/lib/machines (containers) and /var/lib/flatpak are kept by rename.
+set -euo pipefail
+
+VERSION="5.0.0-beta1"
+ROOTFS_DEFAULT="/run/live/medium/casper/filesystem.squashfs"
+MNT=/mnt/vesper-target
+MODE="" DISK="" ROOT_DEV="" TARGET="" ROOTFS="" ENCRYPT=0 ROOT_SIZE=48G YES=0 DRY=0 FORCE=0
+# directories at the top of the old root that survive the swap untouched
+KEEP_TOP="home lost+found .vesper-swap"
+
+die() { printf 'vesper-install-next: %s\n' "$*" >&2; exit 1; }
+log() { printf '==> %s\n' "$*"; }
+run() { if [ "$DRY" -eq 1 ]; then printf '   [dry-run] %s\n' "$*"; else "$@"; fi; }
+
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
+
+parse() {
+	MODE=${1:-}; [ $# -gt 0 ] && shift
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--disk) DISK=$2; shift ;;
+			--root-dev) ROOT_DEV=$2; shift ;;
+			--target) TARGET=$2; shift ;;
+			--rootfs) ROOTFS=$2; shift ;;
+			--root-size) ROOT_SIZE=$2; shift ;;
+			--encrypt) ENCRYPT=1 ;;
+			--yes|-y) YES=1 ;;
+			--dry-run) DRY=1 ;;
+			--force) FORCE=1 ;;
+			-h|--help) usage; exit 0 ;;
+			*) die "unknown option $1" ;;
+		esac
+		shift
+	done
+	ROOTFS=${ROOTFS:-$ROOTFS_DEFAULT}
+}
+
+confirm() {
+	[ "$YES" -eq 1 ] || [ "$DRY" -eq 1 ] && return 0
+	[ -t 0 ] || die "refusing without --yes (stdin is not a terminal)"
+	read -r -p "$1 Type YES to continue: " a
+	[ "$a" = YES ] || die "aborted"
+}
+
+part() { case "$1" in *[0-9]) printf '%sp%s' "$1" "$2" ;; *) printf '%s%s' "$1" "$2" ;; esac; }
+
+# ---------------------------------------------------------------- rootfs
+unpack_rootfs() { # SRC DEST
+	local src=$1 dest=$2
+	log "unpacking VesperOS NEXT rootfs from $src"
+	if [ -d "$src" ]; then
+		run sh -c "tar -C '$src' --exclude=./home -cf - . | tar -C '$dest' -xpf -"
+	else
+		case "$src" in
+			*.squashfs|*.sqfs) run unsquashfs -f -q -d "$dest" "$src" ;;
+			*.tar|*.tar.*) run tar -C "$dest" --exclude=./home -xpf "$src" ;;
+			*) die "unknown rootfs format: $src" ;;
+		esac
+	fi
+	run mkdir -p "$dest/home"
+}
+
+# ---------------------------------------------------------------- keep-home
+is_mountpoint() { command -v mountpoint >/dev/null && mountpoint -q "$1"; }
+
+home_fingerprint() { # cheap fingerprint of /home: names, sizes, mtimes (never reads file data)
+	find "$1/home" -path "$1/home/.vesper-migrate" -prune -o -printf '%P %s %T@ %m\n' 2>/dev/null | LC_ALL=C sort | sha256sum | cut -d' ' -f1
+}
+
+verify_migrate() { # R
+	local m="$1/home/.vesper-migrate"
+	if [ ! -d "$m" ]; then
+		log "no /home/.vesper-migrate: salvaging accounts and Wi-Fi from the old /etc instead"
+		return 1
+	fi
+	[ -f "$m/manifest.sha256" ] || die "$m has no manifest.sha256 (re-run vesper-prepare-next)"
+	[ -f "$m/READY" ] || die "$m is incomplete (no READY marker); re-run vesper-prepare-next"
+	(cd "$m" && sha256sum -c --quiet manifest.sha256) || die "migration data failed its SHA-256 check"
+	log "migration data verified ($(wc -l < "$m/manifest.sha256") files)"
+	return 0
+}
+
+salvage_old_etc() { # R -> R/.vesper-swap/old  (fallback and belt-and-braces)
+	local r=$1 o="$1/.vesper-swap/old"
+	run mkdir -p "$o"
+	for f in etc/passwd etc/group etc/shadow etc/fstab etc/hostname etc/vesper etc/NetworkManager/system-connections var/lib/iwd; do
+		[ -e "$r/$f" ] && run mkdir -p "$o/$(dirname "$f")" && run cp -a "$r/$f" "$o/$f"
+	done
+	return 0
+}
+
+clear_old_system() { # R
+	local r=$1 e name
+	[ -d "$r/home" ] && [ ! -L "$r/home" ] || die "$r/home is missing or a symlink; refusing"
+	run mkdir -p "$r/.vesper-swap/keep"
+	for k in var/lib/machines var/lib/flatpak root; do
+		if [ -e "$r/$k" ] && [ ! -L "$r/$k" ]; then
+			log "keeping /$k (renamed, not copied)"
+			run mkdir -p "$r/.vesper-swap/keep/$(dirname "$k")"
+			run mv "$r/$k" "$r/.vesper-swap/keep/$k"
+		fi
+	done
+	log "clearing the old Alpine system around /home"
+	for e in "$r"/* "$r"/.[!.]*; do
+		[ -e "$e" ] || [ -L "$e" ] || continue
+		name=${e#"$r"/}
+		case " $KEEP_TOP " in *" $name "*) continue ;; esac
+		if [ "$name" = vesper-next-stage ]; then continue; fi   # removed after a successful swap
+		if is_mountpoint "$e"; then log "  skip mountpoint /$name"; continue; fi
+		run rm -rf --one-file-system -- "$e"
+	done
+}
+
+restore_keeps() { # R
+	local r=$1 k
+	for k in var/lib/machines var/lib/flatpak root; do
+		if [ -e "$r/.vesper-swap/keep/$k" ]; then
+			run rm -rf --one-file-system -- "$r/$k"
+			run mkdir -p "$r/$(dirname "$k")"
+			run mv "$r/.vesper-swap/keep/$k" "$r/$k"
+		fi
+	done
+}
+
+map_group() { # Alpine group -> Ubuntu group
+	case "$1" in wheel) echo sudo ;; *) echo "$1" ;; esac
+}
+
+restore_accounts() { # R SRC_DIR (migrate/account or .vesper-swap/old/etc)
+	local r=$1 src=$2 name uid gid gecos home shell groups g pw
+	[ -f "$src/users.tsv" ] || return 0
+	while IFS=$'\t' read -r name uid gid gecos home shell groups; do
+		[ -n "$name" ] || continue
+		log "restoring user $name (uid $uid, gid $gid) — /home/$name stays as it is"
+		if ! grep -q "^$name:" "$r/etc/group"; then echo "$name:x:$gid:" >> "$r/etc/group"; fi
+		if ! grep -q "^$name:" "$r/etc/passwd"; then
+			case "$shell" in */ash|*/sh|'') shell=/bin/bash ;; esac
+			echo "$name:x:$uid:$gid:$gecos:$home:$shell" >> "$r/etc/passwd"
+		fi
+		pw=$(awk -F: -v u="$name" '$1==u{print $2}' "$src/shadow" 2>/dev/null || true)
+		if ! grep -q "^$name:" "$r/etc/shadow"; then
+			echo "$name:${pw:-!}:$(( $(date +%s) / 86400 )):0:99999:7:::" >> "$r/etc/shadow"
+		fi
+		for g in $(echo "$groups" | tr ',' ' ') sudo adm audio video input plugdev netdev lpadmin; do
+			g=$(map_group "$g")
+			grep -q "^$g:" "$r/etc/group" || continue
+			awk -F: -v OFS=: -v g="$g" -v u="$name" '$1==g { n=split($4,m,","); f=0; for(i=1;i<=n;i++) if(m[i]==u) f=1; if(!f) $4=($4==""?u:$4","u) } {print}' "$r/etc/group" > "$r/etc/group.new" && mv "$r/etc/group.new" "$r/etc/group"
+		done
+		printf '%s\t%s\t%s\n' "$name" "$uid" "$gid" > "$r/var/lib/vesper/migrate/user.tsv"
+	done < "$src/users.tsv"
+	chmod 640 "$r/etc/shadow" 2>/dev/null || true
+}
+
+users_from_old_etc() { # build users.tsv/shadow from salvaged etc when no migrate dir
+	local o="$1/.vesper-swap/old/etc" out="$1/.vesper-swap/account"
+	mkdir -p "$out"
+	awk -F: '$3>=1000 && $3<60000 {print $1"\t"$3"\t"$4"\t"$5"\t"$6"\t"$7"\t"}' "$o/passwd" > "$out/users.tsv"
+	cp "$o/shadow" "$out/shadow" 2>/dev/null || true
+	printf '%s' "$out"
+}
+
+restore_wifi() { # R SRC(with system-connections/ and/or iwd/)
+	local r=$1 src=$2 f ssid psk dst="$1/etc/NetworkManager/system-connections"
+	mkdir -p "$dst"; chmod 700 "$dst"
+	if [ -d "$src/system-connections" ]; then
+		cp -a "$src/system-connections/." "$dst/" 2>/dev/null || true
+	fi
+	if [ -d "$src/iwd" ]; then
+		for f in "$src"/iwd/*.psk; do
+			[ -f "$f" ] || continue
+			ssid=$(basename "$f" .psk)
+			psk=$(sed -n 's/^Passphrase=//p' "$f" | head -n1)
+			[ -n "$psk" ] || continue
+			cat > "$dst/$ssid.nmconnection" <<NM
+[connection]
+id=$ssid
+type=wifi
+autoconnect=true
+
+[wifi]
+ssid=$ssid
+mode=infrastructure
+
+[wifi-security]
+key-mgmt=wpa-psk
+psk=$psk
+
+[ipv4]
+method=auto
+
+[ipv6]
+method=auto
+NM
+		done
+	fi
+	chmod 600 "$dst"/* 2>/dev/null || true
+	log "Wi-Fi profiles restored: $(ls "$dst" 2>/dev/null | wc -l)"
+}
+
+write_fstab() { # R ROOT_UUID OLD_FSTAB
+	local r=$1 uuid=$2 old=${3:-}
+	{
+		echo "# /etc/fstab — written by vesper-install-next $VERSION"
+		echo "UUID=$uuid / ext4 defaults,noatime 0 1"
+		if [ -n "$old" ] && [ -f "$old" ]; then
+			awk '$1 !~ /^#/ && NF>=2 && $2 != "/" && $2 != "/boot" && $3 != "swap" && $1 !~ /^(proc|sysfs|devpts|tmpfs|cdrom)/ {print}' "$old" |
+				sed 's/^/# kept from VesperOS 4: /; s/^# kept from VesperOS 4: \(UUID=.* \/home \)/\1/; s/^# kept from VesperOS 4: \(UUID=.* \/boot\/efi \)/\1/'
+		fi
+	} > "$r/etc/fstab"
+}
+
+write_grub_cfg_placeholder() { # directory mode: no bootloader install, just prove the stage entry is gone
+	mkdir -p "$1/boot/grub"
+	cat > "$1/boot/grub/grub.cfg" <<CFG
+# VesperOS NEXT boot menu (generated by update-grub on real installs)
+menuentry "VesperOS NEXT" --id vesperos { linux /boot/vmlinuz root=UUID=TEST quiet splash; initrd /boot/initrd.img; }
+menuentry "VesperOS Recovery" --id vesper-recovery { linux /recovery/vmlinuz vesper.recovery=1; initrd /recovery/initrd.img; }
+CFG
+}
+
+swap_root() { # R ROOTFS ROOT_UUID
+	local r=$1 src=$2 uuid=${3:-TEST} mig=0 acct before after
+	[ "$(readlink -f "$r")" != / ] || die "refusing to swap the running root"
+	[ -d "$r/home" ] || die "$r has no /home — is this the VesperOS 4 root partition?"
+	if [ ! -f "$r/etc/alpine-release" ] && [ "$FORCE" -ne 1 ]; then
+		die "$r does not look like VesperOS 4 (no /etc/alpine-release); use --force to continue"
+	fi
+	verify_migrate "$r" && mig=1 || true
+	before=$(home_fingerprint "$r")
+	confirm "This replaces the VesperOS 4 system on $r with VesperOS NEXT. /home is kept as it is."
+	if [ "$DRY" -eq 1 ]; then
+		log "plan: keep /home, /var/lib/machines, /var/lib/flatpak, /root; clear every other top-level entry; unpack $src; restore user/Wi-Fi/settings/Flatpak list; fresh GRUB; delete /vesper-next-stage"
+		clear_old_system "$r"; unpack_rootfs "$src" "$r"; return 0
+	fi
+	salvage_old_etc "$r"
+	clear_old_system "$r"
+	unpack_rootfs "$src" "$r"
+	restore_keeps "$r"
+	mkdir -p "$r/var/lib/vesper/migrate"
+	if [ "$mig" -eq 1 ]; then acct="$r/home/.vesper-migrate/account"; else acct=$(users_from_old_etc "$r"); fi
+	restore_accounts "$r" "$acct"
+	if [ "$mig" -eq 1 ]; then
+		restore_wifi "$r" "$r/home/.vesper-migrate/network"
+		mkdir -p "$r/etc/vesper/migrated-from-4"
+		cp -a "$r/home/.vesper-migrate/vesper/." "$r/etc/vesper/migrated-from-4/" 2>/dev/null || true
+		cp "$r/home/.vesper-migrate/flatpak/apps.txt" "$r/var/lib/vesper/migrate/flatpak-apps.txt" 2>/dev/null || true
+		cp -a "$r/home/.vesper-migrate/containers" "$r/var/lib/vesper/migrate/containers" 2>/dev/null || true
+	else
+		mkdir -p "$r/.vesper-swap/net"
+		cp -a "$r/.vesper-swap/old/etc/NetworkManager/system-connections" "$r/.vesper-swap/net/" 2>/dev/null || true
+		cp -a "$r/.vesper-swap/old/var/lib/iwd" "$r/.vesper-swap/net/iwd" 2>/dev/null || true
+		restore_wifi "$r" "$r/.vesper-swap/net"
+		cp -a "$r/.vesper-swap/old/etc/vesper" "$r/etc/vesper/migrated-from-4" 2>/dev/null || true
+	fi
+	echo beta > "$r/etc/vesper/update-channel"
+	cp "$r/.vesper-swap/old/etc/hostname" "$r/etc/hostname" 2>/dev/null || true
+	write_fstab "$r" "$uuid" "$r/.vesper-swap/old/etc/fstab"
+	touch "$r/var/lib/vesper/migrate/pending" "$r/var/lib/vesper/oobe-pending"
+	if [ -n "$TARGET" ]; then write_grub_cfg_placeholder "$r"; else install_bootloader "$r"; fi
+	grep -q 'VESPER-NEXT-STAGE' "$r/boot/grub/grub.cfg" 2>/dev/null && die "stage GRUB entry still present"
+	log "removing /vesper-next-stage and swap scratch"
+	rm -rf --one-file-system -- "$r/vesper-next-stage" "$r/.vesper-swap"
+	after=$(home_fingerprint "$r")
+	[ "$before" = "$after" ] || die "/home changed during the swap (this must never happen) — stopping before reboot"
+	log "keep-home upgrade finished: /home untouched (fingerprint $after)"
+}
+
+install_bootloader() { # R  (real installs only)
+	local r=$1
+	for d in dev proc sys run; do mount --rbind "/$d" "$r/$d"; done
+	[ -d /sys/firmware/efi ] && { mkdir -p "$r/boot/efi"; grep -q ' /boot/efi ' /proc/mounts || true; }
+	chroot "$r" /bin/sh -c 'systemd-sysusers; systemd-tmpfiles --create; dconf update; plymouth-set-default-theme vesper; update-initramfs -u -k all'
+	if [ -d /sys/firmware/efi ]; then
+		chroot "$r" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=VesperOS --recheck
+	else
+		chroot "$r" grub-install --target=i386-pc "$(lsblk -no PKNAME "$ROOT_DEV" | sed 's|^|/dev/|')"
+	fi
+	chroot "$r" update-grub
+	setup_recovery_dir "$r" "$r/recovery"
+	for d in run sys proc dev; do umount -R "$r/$d" || true; done
+}
+
+# ---------------------------------------------------------------- recovery
+setup_recovery_dir() { # ROOTFS_MOUNT DEST  — frozen kernel + recovery initramfs + grub cfg
+	local r=$1 dest=$2 k
+	mkdir -p "$dest/grub"
+	k=$(ls "$r"/boot/vmlinuz-* | sort -V | tail -n1)
+	cp "$k" "$dest/vmlinuz"
+	chroot "$r" mkinitramfs -d /usr/lib/vesper/recovery/initramfs-tools -o /tmp/vesper-recovery.img "$(basename "$k" | sed 's/^vmlinuz-//')"
+	mv "$r/tmp/vesper-recovery.img" "$dest/initrd.img"
+	cp "$r/usr/lib/vesper/recovery/recovery.cfg" "$dest/grub/recovery.cfg"
+	echo "frozen from $(basename "$k") on $(date -u +%F)" > "$dest/FROZEN"
+}
+
+# ---------------------------------------------------------------- fresh
+fresh() {
+	[ -b "$DISK" ] || [ "$DRY" -eq 1 ] || die "--disk must be a block device"
+	[ -n "$DISK" ] || die "--disk is required"
+	local esp boot rec root home rootdev homedev
+	esp=$(part "$DISK" 1) boot=$(part "$DISK" 2) rec=$(part "$DISK" 3) root=$(part "$DISK" 4) home=$(part "$DISK" 5)
+	log "fresh install on $DISK: ESP 512M | /boot 1G | VESPER_RECOVERY 1.5G | / btrfs $ROOT_SIZE | /home ext4 (rest)$([ "$ENCRYPT" -eq 1 ] && echo ' | LUKS2 on / and /home')"
+	confirm "ALL DATA ON $DISK WILL BE ERASED."
+	run sgdisk --zap-all "$DISK"
+	run sgdisk -n1:0:+512M -t1:ef00 -c1:VESPER_EFI -n2:0:+1G -t2:8300 -c2:VESPER_BOOT \
+		-n3:0:+1536M -t3:8300 -c3:VESPER_RECOVERY -n4:0:+"$ROOT_SIZE" -t4:8304 -c4:VESPER_ROOT \
+		-n5:0:0 -t5:8302 -c5:VESPER_HOME "$DISK"
+	run partprobe "$DISK"
+	rootdev=$root homedev=$home
+	if [ "$ENCRYPT" -eq 1 ]; then
+		run cryptsetup luksFormat --type luks2 --label VESPER_ROOT_LUKS "$root"
+		run cryptsetup open "$root" vesper-root
+		run cryptsetup luksFormat --type luks2 --label VESPER_HOME_LUKS "$home"
+		run cryptsetup open "$home" vesper-home
+		rootdev=/dev/mapper/vesper-root homedev=/dev/mapper/vesper-home
+	fi
+	run mkfs.vfat -F32 -n VESPEREFI "$esp"
+	run mkfs.ext4 -F -L VESPER_BOOT "$boot"
+	run mkfs.ext4 -F -L VESPER_RECOVERY "$rec"
+	run mkfs.btrfs -f -L VesperOS "$rootdev"
+	run mkfs.ext4 -F -L VESPER_HOME "$homedev"
+	run mkdir -p "$MNT"
+	run mount "$rootdev" "$MNT"
+	run btrfs subvolume create "$MNT/@"
+	run btrfs subvolume create "$MNT/@snapshots"
+	run umount "$MNT"
+	run mount -o subvol=@,compress=zstd:1,noatime "$rootdev" "$MNT"
+	run mkdir -p "$MNT/home" "$MNT/boot" "$MNT/.snapshots" "$MNT/recovery"
+	run mount "$homedev" "$MNT/home"
+	run mount "$boot" "$MNT/boot"
+	run mkdir -p "$MNT/boot/efi"
+	run mount "$esp" "$MNT/boot/efi"
+	run mount -o subvol=@snapshots "$rootdev" "$MNT/.snapshots"
+	run mount "$rec" "$MNT/recovery"
+	unpack_rootfs "$ROOTFS" "$MNT"
+	if [ "$DRY" -eq 1 ]; then
+		log "[dry-run] would write fstab/crypttab by UUID, install GRUB (bootloader-id VesperOS), freeze kernel+recovery initramfs into VESPER_RECOVERY, mark OOBE pending"
+		return 0
+	fi
+	{
+		echo "UUID=$(blkid -s UUID -o value "$rootdev") / btrfs subvol=@,compress=zstd:1,noatime 0 0"
+		echo "UUID=$(blkid -s UUID -o value "$rootdev") /.snapshots btrfs subvol=@snapshots 0 0"
+		echo "UUID=$(blkid -s UUID -o value "$homedev") /home ext4 defaults,noatime 0 2"
+		echo "UUID=$(blkid -s UUID -o value "$boot") /boot ext4 defaults 0 2"
+		echo "UUID=$(blkid -s UUID -o value "$esp") /boot/efi vfat umask=0077 0 1"
+		echo "LABEL=VESPER_RECOVERY /recovery ext4 ro,noauto 0 0"
+	} > "$MNT/etc/fstab"
+	if [ "$ENCRYPT" -eq 1 ]; then
+		{
+			echo "vesper-root UUID=$(blkid -s UUID -o value "$root") none luks,discard"
+			echo "vesper-home UUID=$(blkid -s UUID -o value "$home") none luks,discard"
+		} > "$MNT/etc/crypttab"
+	fi
+	mkdir -p "$MNT/var/lib/vesper"; touch "$MNT/var/lib/vesper/oobe-pending"
+	echo beta > "$MNT/etc/vesper/update-channel"
+	ROOT_DEV=$root install_bootloader "$MNT"
+	# ESP stub: if the main GRUB config is unreadable, fall through to recovery
+	mkdir -p "$MNT/boot/efi/EFI/VesperOS"
+	cat >> "$MNT/boot/efi/EFI/VesperOS/grub.cfg" <<'STUB'
+# VesperOS: main config missing or unreadable -> standalone recovery
+search --no-floppy --label --set=root VESPER_RECOVERY
+configfile /grub/recovery.cfg
+STUB
+	log "fresh install complete — reboot into VesperOS NEXT"
+}
+
+main() {
+	parse "$@"
+	case "$MODE" in
+		fresh) fresh ;;
+		keep-home)
+			if [ -n "$TARGET" ]; then
+				swap_root "$TARGET" "$ROOTFS" TEST
+			else
+				[ -b "$ROOT_DEV" ] || die "--root-dev (block device) or --target DIR is required"
+				[ "$(id -u)" -eq 0 ] || die "run as root"
+				mkdir -p "$MNT"; mount "$ROOT_DEV" "$MNT"
+				[ -d /sys/firmware/efi ] && { mkdir -p "$MNT/boot/efi"; mount LABEL=VESPEREFI "$MNT/boot/efi" 2>/dev/null || true; }
+				swap_root "$MNT" "$ROOTFS" "$(blkid -s UUID -o value "$ROOT_DEV")"
+			fi ;;
+		''|-h|--help|help) usage ;;
+		*) die "unknown mode $MODE (fresh | keep-home)" ;;
+	esac
+}
+
+main "$@"

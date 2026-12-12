@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=VesperOS
+Description=VesperOS evening boot splash (logo, spinner, disk-unlock prompt)
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/vesper
+ScriptFile=/usr/share/plymouth/themes/vesper/vesper.script

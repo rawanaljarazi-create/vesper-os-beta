@@ -1,0 +1,88 @@
+{
+  "services": {
+    "containers": {
+      "owner": "root",
+      "methods": {
+        "list": "containers.read",
+        "create": "containers.write",
+        "start": "containers.write",
+        "stop": "containers.write",
+        "snapshot": "containers.write",
+        "remove": "containers.admin"
+      }
+    },
+    "settings": {
+      "owner": "root",
+      "methods": {
+        "get": "settings.read",
+        "set": "settings.write"
+      }
+    },
+    "snapshots": {
+      "owner": "root",
+      "methods": {
+        "list": "snapshots.read",
+        "create": "snapshots.write",
+        "delete": "snapshots.admin",
+        "rollback": "snapshots.admin"
+      }
+    },
+    "backups": {
+      "owner": "root",
+      "methods": {
+        "status": "backups.read",
+        "configure": "backups.admin",
+        "run": "backups.write"
+      }
+    },
+    "pairing": {
+      "owner": "root",
+      "methods": {
+        "status": "pairing.read",
+        "enable": "pairing.admin",
+        "disable": "pairing.admin"
+      }
+    },
+    "recovery": {
+      "owner": "root",
+      "methods": {
+        "status": "recovery.read",
+        "reboot_to_recovery": "recovery.admin"
+      }
+    },
+    "setup": {
+      "owner": "root",
+      "methods": {
+        "state": "setup.read",
+        "create_user": "setup.write",
+        "set_hostname": "setup.write",
+        "finish": "setup.write"
+      }
+    }
+  },
+  "grants": {
+    "*": [
+      "containers.read",
+      "settings.read",
+      "snapshots.read",
+      "backups.read",
+      "pairing.read",
+      "recovery.read",
+      "setup.read"
+    ],
+    "uid:0": [
+      "*"
+    ],
+    "group:sudo": [
+      "*.read",
+      "*.write",
+      "*.admin"
+    ],
+    "group:vesper-containers": [
+      "containers.write"
+    ],
+    "user:vesper-oobe": [
+      "setup.*"
+    ]
+  }
+}

@@ -1,0 +1,47 @@
+# Vesper Shell defaults on GNOME — VesperOS evening palette, clean, non-anime.
+[org/gnome/desktop/interface]
+color-scheme='prefer-dark'
+gtk-theme='Adwaita-dark'
+accent-color='blue'
+icon-theme='Adwaita'
+font-name='Inter 10.5'
+document-font-name='Inter 10.5'
+monospace-font-name='JetBrains Mono 10'
+clock-show-weekday=true
+enable-hot-corners=false
+
+[org/gnome/desktop/background]
+picture-uri='file:///usr/share/vesper/wallpaper.png'
+picture-uri-dark='file:///usr/share/vesper/wallpaper.png'
+picture-options='zoom'
+primary-color='#0c1117'
+
+[org/gnome/desktop/screensaver]
+picture-uri='file:///usr/share/vesper/wallpaper.png'
+primary-color='#0c1117'
+
+[org/gnome/desktop/wm/preferences]
+button-layout='appmenu:minimize,maximize,close'
+titlebar-font='Inter Semi-Bold 10.5'
+
+[org/gnome/mutter]
+dynamic-workspaces=true
+edge-tiling=true
+center-new-windows=true
+
+[org/gnome/shell]
+enabled-extensions=['vesper-shell@vesperos.org', 'gsconnect@andyholmes.github.io']
+disable-user-extensions=false
+favorite-apps=['org.gnome.Nautilus.desktop', 'firefox_firefox.desktop', 'org.gnome.Ptyxis.desktop', 'vesper-settings.desktop', 'org.gnome.Software.desktop']
+
+[org/gnome/shell/extensions/vesper-shell]
+blur-radius=36
+blur-brightness=0.62
+blur-panel=true
+blur-overview=true
+blur-dash=true
+panel-tint='#0c1117'
+accent='#7dd3fc'
+
+[org/gnome/settings-daemon/plugins/color]
+night-light-enabled=false

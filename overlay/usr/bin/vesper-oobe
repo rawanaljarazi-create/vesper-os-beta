@@ -1,0 +1,109 @@
+#!/usr/bin/python3
+"""vesper-oobe — VesperOS NEXT first-boot setup.
+
+GTK4 window hosting an HTML front end (WebKitGTK 6). Privileged steps go
+through VesperCore (setup.* methods), which only the vesper-oobe user may
+call and only while /var/lib/vesper/oobe-pending exists.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, "/usr/lib/vespercore")
+SHARE = os.environ.get("VESPER_OOBE_SHARE", "/usr/share/vesper-oobe")
+
+
+def nm_wifi():
+    if not shutil.which("nmcli"):
+        return []
+    p = subprocess.run(["nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "yes"],
+                       capture_output=True, text=True, timeout=30)
+    seen, out = set(), []
+    for line in p.stdout.splitlines():
+        parts = line.replace("\\:", "\x00").split(":")
+        if len(parts) < 3:
+            continue
+        ssid = parts[0].replace("\x00", ":")
+        if not ssid or ssid in seen:
+            continue
+        seen.add(ssid)
+        out.append({"ssid": ssid, "signal": int(parts[1] or 0), "secure": parts[2] not in ("", "--")})
+    return sorted(out, key=lambda n: -n["signal"])[:20]
+
+
+def handle(op, args):
+    from vespercore.client import Client
+    if op == "wifi":
+        return nm_wifi()
+    if op == "wifi_connect":
+        argv = ["nmcli", "dev", "wifi", "connect", args["ssid"]]
+        if args.get("psk"):
+            argv += ["password", args["psk"]]
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        if p.returncode != 0:
+            raise RuntimeError((p.stderr or p.stdout).strip().splitlines()[-1] if (p.stderr or p.stdout) else "failed")
+        return True
+    if op == "fingerprint":
+        p = subprocess.run(["fprintd-list", "root"], capture_output=True, text=True) if shutil.which("fprintd-list") else None
+        return {"reader": bool(p and "No devices available" not in (p.stdout + p.stderr) and p.returncode == 0)}
+    c = Client()
+    try:
+        if op == "state":
+            return c.call("setup", "state")
+        if op in ("create_user", "set_hostname"):
+            return c.call("setup", op, **args)
+        if op == "extras":
+            # stored for the first login; the system services read their own settings
+            os.makedirs("/var/lib/vesper-oobe", exist_ok=True)
+            with open("/var/lib/vesper-oobe/extras.json", "w") as fh:
+                json.dump(args, fh)
+            return True
+        if op == "finish":
+            res = c.call("setup", "finish")
+            GLib.idle_add(app.quit)
+            return res
+    finally:
+        c.close()
+    raise RuntimeError("unknown op")
+
+
+def main():
+    global GLib, app
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("WebKit", "6.0")
+    from gi.repository import GLib, Gtk, WebKit
+
+    app = Gtk.Application(application_id="org.vesperos.Oobe")
+
+    def on_message(ucm, value):
+        msg = json.loads(value.to_string())
+        try:
+            reply = {"ok": True, "result": handle(msg["op"], msg.get("args", {}))}
+        except Exception as e:  # shown in the page, never crash the setup window
+            reply = {"ok": False, "error": str(e)}
+        view.evaluate_javascript("window.vesperReply(%d, %s)" % (msg["id"], json.dumps(json.dumps(reply))),
+                                 -1, None, None, None, None, None)
+
+    def activate(a):
+        global view
+        win = Gtk.ApplicationWindow(application=a, title="Welcome to VesperOS")
+        win.set_default_size(1280, 800)
+        ucm = WebKit.UserContentManager()
+        ucm.register_script_message_handler("vesper", None)
+        ucm.connect("script-message-received::vesper", on_message)
+        view = WebKit.WebView(user_content_manager=ucm)
+        view.get_settings().set_enable_developer_extras(False)
+        view.load_uri("file://" + os.path.join(SHARE, "index.html"))
+        win.set_child(view)
+        win.fullscreen()
+        win.present()
+
+    app.connect("activate", activate)
+    return app.run([])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

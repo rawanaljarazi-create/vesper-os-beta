@@ -1,0 +1,45 @@
+[Unit]
+Description=VesperCore containers (systemd-nspawn)
+PartOf=vespercore.target
+Requires=vespercore-bus.service
+After=vespercore-bus.service
+BindsTo=vespercore-bus.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/vespercore/vespercore-service containers
+Restart=on-failure
+RestartSec=2
+User=root
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_SETUID CAP_SETGID CAP_MKNOD CAP_KILL CAP_SYS_CHROOT CAP_SETFCAP CAP_SYS_PTRACE
+ProtectSystem=strict
+ReadWritePaths=-/var/lib/machines -/var/log/vesper -/run -/etc/systemd/nspawn -/usr/share/applications
+ProtectHome=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+# containers need namespaces; isolation comes from nspawn itself
+RestrictNamespaces=no
+MemoryDenyWriteExecute=no
+SystemCallFilter=@system-service @mount @privileged
+
+[Install]
+WantedBy=vespercore.target

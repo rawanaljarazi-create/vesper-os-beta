@@ -1,0 +1,42 @@
+[Unit]
+Description=VesperCore encrypted backups
+PartOf=vespercore.target
+Requires=vespercore-bus.service
+After=vespercore-bus.service
+BindsTo=vespercore-bus.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/vespercore/vespercore-service backups
+Restart=on-failure
+RestartSec=2
+User=root
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_FOWNER
+ProtectSystem=strict
+ReadWritePaths=-/etc/vesper -/var/cache/restic -/var/lib/vesper/backups -/media -/mnt
+ProtectHome=read-only
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=vespercore.target

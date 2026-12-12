@@ -1,0 +1,53 @@
+/* vesper-oobe — the real VesperOS evening palette (/usr/share/vesper/palette) */
+:root {
+  --bg0: #0c1117; --bg1: #141a20; --bg2: #1c252c;
+  --fg: #d7dee6; --muted: #8a96a3; --accent: #7dd3fc; --accent-dim: #1a3344; --border: #2a333c;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg0); color: var(--fg);
+  font: 15px/1.5 "Inter", "Cantarell", system-ui, sans-serif; overflow: hidden; }
+/* real VesperOS wallpaper, Gaussian-blurred, behind the card */
+.backdrop { position: fixed; inset: -40px; background: url("wallpaper-blur.jpg") center/cover no-repeat;
+  filter: blur(18px) saturate(1.05); transform: scale(1.04); }
+.card { position: relative; width: min(560px, 92vw); margin: 9vh auto 0; padding: 36px 40px 28px;
+  background: rgba(20, 26, 32, 0.72); border: 1px solid rgba(42, 51, 60, 0.9); border-radius: 22px;
+  backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45); min-height: 480px; display: flex; flex-direction: column; }
+.steps { display: flex; gap: 6px; margin-bottom: 26px; }
+.steps span { flex: 1; height: 3px; border-radius: 2px; background: var(--border); transition: background .3s; }
+.steps span.on { background: var(--accent); }
+.page { display: none; flex: 1; flex-direction: column; animation: fade .35s ease; }
+.page.active { display: flex; }
+@keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.logo { width: 72px; height: 72px; margin: 4px 0 18px; }
+h1 { font-size: 26px; font-weight: 600; margin: 0 0 8px; letter-spacing: -0.01em; }
+h2 { font-size: 21px; font-weight: 600; margin: 0 0 14px; }
+h3 { font-size: 15px; font-weight: 600; margin: 0; }
+.lead { color: var(--fg); margin: 0 0 10px; }
+.muted { color: var(--muted); margin: 4px 0 0; font-size: 13.5px; }
+/* the welcome note: plain, understated text — deliberately not a badge or highlight */
+.aside { color: var(--muted); font-size: 12.5px; margin: 18px 0 0; }
+label { display: block; color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+input[type=text], input[type=password] { display: block; width: 100%; margin-top: 5px; padding: 10px 12px;
+  background: var(--bg2); color: var(--fg); border: 1px solid var(--border); border-radius: 10px; font: inherit; outline: none; }
+input:focus { border-color: var(--accent); }
+footer { margin-top: auto; padding-top: 22px; display: flex; justify-content: space-between; }
+button { font: inherit; padding: 9px 18px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--bg2); color: var(--fg); cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--accent); color: var(--bg0); border-color: var(--accent); font-weight: 600; }
+button.primary:hover { filter: brightness(1.06); }
+button:disabled { opacity: .5; cursor: default; }
+.error { color: #f0a3a3; font-size: 13px; min-height: 1em; margin: 0; }
+.list { list-style: none; padding: 0; margin: 10px 0; max-height: 210px; overflow-y: auto; }
+.list li { display: flex; justify-content: space-between; padding: 10px 12px; border-radius: 10px; cursor: pointer; }
+.list li:hover, .list li.sel { background: var(--accent-dim); }
+.list li small { color: var(--muted); }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.switch { position: relative; width: 42px; height: 24px; margin: 0; flex: none; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch span { position: absolute; inset: 0; background: var(--border); border-radius: 12px; transition: .2s; }
+.switch span::after { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; border-radius: 50%; background: var(--fg); transition: .2s; }
+.switch input:checked + span { background: var(--accent); }
+.switch input:checked + span::after { transform: translateX(18px); background: var(--bg0); }
+.switch input:disabled + span { opacity: .4; }

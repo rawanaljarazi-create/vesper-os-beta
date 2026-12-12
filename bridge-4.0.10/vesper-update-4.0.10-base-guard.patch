@@ -1,0 +1,58 @@
+--- /workspace/vesper-os/overlay/usr/local/bin/vesper-update	2026-12-10 14:28:57.760267891 +0300
++++ bridge-4.0.10/overlay/usr/local/bin/vesper-update	2026-12-12 18:19:30.106304020 +0300
+@@ -4,7 +4,7 @@
+ # without repartitioning, formatting, or touching user data.
+ set -eu
+ 
+-SCRIPT_VERSION="4.0.9"
++SCRIPT_VERSION="4.0.10"
+ STABLE_REPO="rawanaljarazi-create/vesper-os"
+ BETA_REPO="rawanaljarazi-create/vesper-os-beta"
+ CHANNEL_FILE="${VESPER_UPDATE_CHANNEL_FILE:-/etc/vesper/update-channel}"
+@@ -631,6 +631,22 @@
+ 
+ # True when the installed image and the candidate release are the same build
+ # (stable == beta twin), so this is neither an upgrade nor a downgrade.
++# --- 4.0.10: base guard. VesperOS 5 (NEXT) is Ubuntu-based; it must never be
++# installed over an Alpine 4.x system by this updater. Move with vesper-prepare-next.
++tag_major() { printf '%s' "$1" | sed 's/^[vV]//; s/[^0-9].*//'; }
++release_is_next() {
++	# $1 = tag or version, $2 = release JSON file (optional)
++	_mj=$(tag_major "$1")
++	[ -n "$_mj" ] && [ "$_mj" -ge 5 ] && return 0
++	[ -n "${2:-}" ] && [ -f "$2" ] && grep -q 'VESPER_BASE=ubuntu' "$2" && return 0
++	return 1
++}
++guard_release_base() {
++	if release_is_next "$REL_VERSION" "$WORKDIR/release.json"; then
++		die "release $REL_VERSION is VesperOS NEXT (Ubuntu base); vesper-update on 4.x never crosses bases. To move to NEXT without losing files: doas vesper-prepare-next"
++	fi
++}
++
+ build_matches() {
+ 	[ -n "${INSTALLED_BUILD:-}" ] && [ -n "${REL_BUILD:-}" ] && [ "$INSTALLED_BUILD" = "$REL_BUILD" ]
+ }
+@@ -650,6 +666,7 @@
+ 			[ -n "$_t" ] || continue
+ 			_v=$(norm_ver "$_t")
+ 			[ -n "$_v" ] || continue
++			release_is_next "$_v" && continue
+ 			if [ -z "$_best" ] || ver_lt "$_best" "$_v"; then
+ 				_best=$_v
+ 				_best_tag=$_t
+@@ -1150,6 +1167,7 @@
+ 	fi
+ 	log "looking up $ROLLBACK_VER on vesper-os and vesper-os-beta"
+ 	resolve_release_version "$ROLLBACK_VER" "$WORKDIR/release.json"
++	guard_release_base
+ 	log "rollback target: $REL_VERSION (tag $REL_TAG, $REL_REPO)"
+ 	if [ "$(norm_ver "$INSTALLED")" = "$REL_VERSION" ]; then
+ 		die "already on $REL_VERSION"
+@@ -1179,6 +1197,7 @@
+ 	if ! select_highest_release "$REPO"; then
+ 		die "failed to query releases on $REPO"
+ 	fi
++	guard_release_base
+ 	log "latest release: $REL_VERSION (tag $REL_TAG${REL_BUILD:+, build $REL_BUILD})"
+ 
+ 	if { build_matches || [ "$(norm_ver "$INSTALLED")" = "$REL_VERSION" ]; } && [ "$FORCE" -ne 1 ]; then

@@ -1,0 +1,9 @@
+# VesperOS base/version marker. vesper-update reads this to make sure
+# 4.x (Alpine) and 5.x (Ubuntu) installs never cross-update.
+NAME="VesperOS"
+ID=vesperos
+VESPER_BASE=ubuntu
+VESPER_MAJOR=5
+VERSION_ID="5.0.0-beta1"
+VESPER_CODENAME=next
+VESPER_CHANNEL_DEFAULT=beta

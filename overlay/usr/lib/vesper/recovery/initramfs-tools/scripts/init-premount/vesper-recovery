@@ -1,0 +1,8 @@
+#!/bin/sh
+# In the recovery image: when booted with vesper.recovery=1, run the menu
+# instead of mounting the (possibly broken) main root.
+PREREQ="udev"
+prereqs() { echo "$PREREQ"; }
+case "$1" in prereqs) prereqs; exit 0 ;; esac
+grep -q 'vesper.recovery=1' /proc/cmdline || exit 0
+exec /bin/vesper-recovery-menu </dev/console >/dev/console 2>&1
