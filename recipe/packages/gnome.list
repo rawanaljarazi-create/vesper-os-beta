@@ -17,3 +17,10 @@ gir1.2-gtk-4.0
 gir1.2-webkit-6.0
 cage
 simple-scan
+xwayland
+libgl1-mesa-dri
+mesa-vulkan-drivers
+fonts-cantarell
+gnome-keyring
+gvfs
+plymouth-themes

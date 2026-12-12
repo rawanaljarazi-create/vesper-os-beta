@@ -1,0 +1,30 @@
+#!/bin/bash
+# Live ISO helper for the "VesperOS NEXT (Upgrade / Keep /home)" boot entry.
+# Finds the VesperOS 4 partition that vesper-prepare-next marked, shows the plan
+# with --dry-run, and only runs the real keep-home upgrade after you type YES.
+set -u
+echo "VesperOS NEXT — Upgrade / Keep /home"
+echo "Your /home is never formatted, moved or written by this upgrade."
+echo
+found=""
+for dev in $(lsblk -rpno NAME,FSTYPE | awk '$2=="ext4"||$2=="btrfs"||$2=="xfs"{print $1}'); do
+	m=$(mktemp -d)
+	if mount -o ro "$dev" "$m" 2>/dev/null; then
+		if [ -f "$m/home/.vesper-migrate/ready" ] || [ -d "$m/home/.vesper-migrate" ]; then found="$dev"; fi
+		umount "$m"
+	fi
+	rmdir "$m"
+	[ -n "$found" ] && break
+done
+if [ -z "$found" ]; then
+	echo "No VesperOS 4 install prepared with vesper-prepare-next was found."
+	echo "Run 'sudo vesper-prepare-next' on VesperOS 4.0.10 first, then boot this entry again."
+	read -r -p "Press Enter to close." _
+	exit 0
+fi
+echo "Found a prepared VesperOS 4 install on $found. Plan:"
+vesper-install-next keep-home --root-dev "$found" --dry-run
+echo
+read -r -p "Run the upgrade now? Type YES to continue: " a
+[ "$a" = YES ] && vesper-install-next keep-home --root-dev "$found" --yes
+read -r -p "Press Enter to close." _

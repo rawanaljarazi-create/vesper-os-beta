@@ -1,5 +1,5 @@
 # Ubuntu LTS (systemd) base for VesperOS NEXT
-linux-generic
+linux-image-generic
 systemd
 systemd-sysv
 systemd-resolved
@@ -9,7 +9,7 @@ locales
 tzdata
 network-manager
 wpasupplicant
-iwd
+# iwd left out: NetworkManager drives wpasupplicant, two Wi-Fi daemons fight over the card
 bluez
 pipewire
 pipewire-pulse
@@ -25,7 +25,6 @@ parted
 rsync
 zstd
 squashfs-tools
-grub-efi-amd64
 grub-efi-amd64-signed
 shim-signed
 grub-pc-bin
@@ -44,3 +43,11 @@ ipp-usb
 casper
 curl
 ca-certificates
+dbus-user-session
+dconf-cli
+libglib2.0-bin
+polkitd
+udisks2
+upower
+grub2-common
+grub-efi-amd64-bin

@@ -15,8 +15,9 @@
 #            /var/lib/machines (containers) and /var/lib/flatpak are kept by rename.
 set -euo pipefail
 
-VERSION="5.0.0-beta1"
-ROOTFS_DEFAULT="/run/live/medium/casper/filesystem.squashfs"
+VERSION="5.0.0-alpha1"
+ROOTFS_DEFAULT=/cdrom/casper/filesystem.squashfs
+[ -e "$ROOTFS_DEFAULT" ] || ROOTFS_DEFAULT=/run/live/medium/casper/filesystem.squashfs
 MNT=/mnt/vesper-target
 MODE="" DISK="" ROOT_DEV="" TARGET="" ROOTFS="" ENCRYPT=0 ROOT_SIZE=48G YES=0 DRY=0 FORCE=0
 # directories at the top of the old root that survive the swap untouched

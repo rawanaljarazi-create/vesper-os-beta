@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=VesperOS NEXT Upgrade (Keep /home)
+Exec=sh -c 'grep -qw vesper.mode=keep-home /proc/cmdline && [ -d /cdrom/casper ] && exec ptyxis --new-window -- sudo /usr/lib/vesper/vesper-live-keep-home'
+NoDisplay=true
+X-GNOME-Autostart-Phase=Applications
