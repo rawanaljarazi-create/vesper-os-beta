@@ -39,7 +39,7 @@ for i in range(900):
         break
     time.sleep(2)
 say("CONSOLE running after", i * 2, "s")
-time.sleep(int(os.environ.get("VCTEST_SETTLE", "70")))
+time.sleep(int(os.environ.get("VCTEST_SETTLE", "30")))
 caps = {e.EV_KEY: [e.BTN_SOUTH, e.BTN_EAST, e.BTN_NORTH, e.BTN_WEST, e.BTN_TL, e.BTN_TR, e.BTN_SELECT, e.BTN_START, e.BTN_MODE],
         e.EV_ABS: [(e.ABS_X, AbsInfo(0, -32768, 32767, 16, 128, 0)), (e.ABS_Y, AbsInfo(0, -32768, 32767, 16, 128, 0)),
                    (e.ABS_HAT0X, AbsInfo(0, -1, 1, 0, 0, 0)), (e.ABS_HAT0Y, AbsInfo(0, -1, 1, 0, 0, 0))]}
@@ -60,15 +60,15 @@ audio("home")
 hat(e.ABS_HAT0X, 1); hat(e.ABS_HAT0X, 1, 12)
 say("SHOT home")
 time.sleep(25)
-btn(A, 3)                      # launch a placeholder game from Jump back in -> launcher screen
+btn(A, 1.2)                    # launch a placeholder game from Jump back in -> launcher screen
 say("SHOT launch")
-time.sleep(30)
+time.sleep(14)
 sh(["pkill", "-f", "retroarch"]); time.sleep(6)
-btn(RB, 20); say("SHOT library"); time.sleep(25)
-btn(RB, 20); say("SHOT media"); time.sleep(25)
-btn(RB, 20); say("SHOT stats"); time.sleep(25)
-btn(RB, 15); btn(A, 15); say("SHOT getsheet"); time.sleep(25)
-btn(B, 5); btn(RB, 20); say("SHOT settings"); time.sleep(25)
+btn(RB, 14); say("SHOT library"); time.sleep(12)
+btn(RB, 14); say("SHOT media"); time.sleep(12)
+btn(RB, 14); say("SHOT stats"); time.sleep(12)
+btn(RB, 12); btn(A, 10); say("SHOT getsheet"); time.sleep(12)
+btn(B, 4); btn(RB, 14); say("SHOT settings"); time.sleep(12)
 hat(e.ABS_HAT0Y, 1); hat(e.ABS_HAT0Y, 1); btn(A, 10)   # music volume step
 say("SETTINGS", open(os.path.join(H, ".config/vesper-console/settings.json")).read().replace("\n", " ") if os.path.exists(os.path.join(H, ".config/vesper-console/settings.json")) else "none")
 audio("after-volume")
@@ -76,10 +76,10 @@ say("STATS", sh(["vesper-core", "call", "games", "stats"], USER).replace("\n", "
 say("CORE", sh(["vesper-core", "status"]).replace("\n", " / "))
 btn(LB, 8); btn(LB, 8); btn(LB, 15)  # -> Media
 hat(e.ABS_HAT0Y, -1); btn(A, 5)       # YouTube
-time.sleep(75); say("SHOT youtube"); time.sleep(25)
+time.sleep(55); say("SHOT youtube"); time.sleep(12)
 btn(HOME, 15)
 btn(RB, 8); btn(A, 10)                # Plex web
-time.sleep(60); say("SHOT plex"); time.sleep(25)
+time.sleep(45); say("SHOT plex"); time.sleep(12)
 btn(HOME, 15)
 say("LOG", sh(["tail", "-n", "25", "/run/user/%d/vesper-console.log" % pw.pw_uid]).replace("\n", " / ")[:2500])
 for _ in range(4): btn(RB, 5)         # -> Settings
@@ -90,6 +90,6 @@ for i in range(120):
     if sh(["pgrep", "-x", "gnome-shell"]):
         break
     time.sleep(3)
-time.sleep(60)
+time.sleep(40)
 say("SHOT desktop", "gnome-shell=" + (sh(["pgrep", "-x", "gnome-shell"]) or "no"), sh(["cat", "/var/lib/AccountsService/users/vesper"]).replace("\n", " "))
 say("DONE")

@@ -69,7 +69,7 @@ var vc = (function () {
     call("launch", { id: g.id }).then(function (r) {
       if (r && r.needs) return getSheet(r.needs, g);
       sfx("launch"); showLaunch(g.title, g.platformLabel + " · play time is tracked automatically");
-      setTimeout(function () { closeOverlay(true); }, 3000);
+      setTimeout(function () { closeOverlay(true); }, 4500);
     }, function (e) { toast(e.message); });
   }
   // ---------------------------------------------------------------- overlays
@@ -132,7 +132,9 @@ var vc = (function () {
       lib.forEach(function (g) { (groups[g.platformLabel] = groups[g.platformLabel] || []).push(g); });
       var names = Object.keys(groups);
       if (!names.length) pg.appendChild(el("p", "empty", "No games yet. Copy your own dumps to <b>~/Games/ps4</b>, <b>switch</b>, <b>x360</b>, <b>nes</b>, <b>snes</b>, <b>gba</b>, <b>gb</b>, <b>nds</b> or <b>pce</b>. Installed Steam games show up here too."));
-      names.slice(0, 4).forEach(function (k) { pg.appendChild(el("h2", null, esc(k))); row(pg, groups[k].slice(0, 12).map(gameTile)); });
+      if (names.length) pg.appendChild(el("h2", null, "All games · " + names.length + " systems"));
+      var all = lib.slice().sort(function (x, y) { return (y.lastPlayed || 0) - (x.lastPlayed || 0) || x.title.localeCompare(y.title); });
+      for (var gi = 0; gi < all.length; gi += 6) row(pg, all.slice(gi, gi + 6).map(function (g) { var t = gameTile(g); t.insertAdjacentHTML("beforeend", '<span class="badge">' + esc(GLYPH[g.platform] || g.platform) + "</span>"); return t; }));
     } else if (n === 2) {
       pg.innerHTML = hero("Media", "YouTube and Plex in their TV interfaces, and your own music.");
       row(pg, [appTile("youtube", true), appTile("plex", true)]);
@@ -170,7 +172,7 @@ var vc = (function () {
         item("Sound effects", tog(s.sfx), function () { set({ sfx: !s.sfx }); }),
         item("Effects volume", vol(s.sfxVolume) + " " + Math.round(s.sfxVolume * 100) + "%", function () { set({ sfxVolume: s.sfxVolume >= 1 ? 0 : Math.round((s.sfxVolume + 0.1) * 10) / 10 }); }),
         item("Menu track", esc({ lobby: "Lobby", breeze: "Breeze", bloom: "Bloom", custom: "From ~/Music" }[s.track] || s.track), function () { var o = ["lobby", "breeze", "bloom"].concat(music.length ? ["custom"] : []); var nx = o[(o.indexOf(s.track) + 1) % o.length]; set({ track: nx, customTrack: nx === "custom" ? music[0].path : s.customTrack }); }),
-        item("Theme", esc({ pop: "Pop", mint: "Mint", coral: "Coral", carbon: "Carbon" }[s.theme]), function () { var o = ["pop", "mint", "coral", "carbon"]; set({ theme: o[(o.indexOf(s.theme) + 1) % o.length] }); }),
+        item("Theme", esc({ pop: "Pop", lagoon: "Lagoon", coral: "Coral", carbon: "Carbon" }[s.theme]), function () { var o = ["pop", "lagoon", "coral", "carbon"]; set({ theme: o[(o.indexOf(s.theme) + 1) % o.length] }); }),
         item("Controllers", esc(S.pads || "None connected"), function () { call("controllers").then(function (c) { toast(c.connected.length ? c.connected.map(function (x) { return x.name; }).join(", ") : "No controllers connected"); }); }),
         item("About", "@BRAND@ @VERSION@ · built on VesperOS NEXT · VesperCore", function () { toast("@BRAND@ @VERSION@ — built on VesperOS NEXT (Ubuntu 26.04) with VesperCore services"); }),
         item("Desktop mode", "Switch to the GNOME desktop", function () { sfx("select"); showLaunch("Desktop mode", "Switching to the VesperOS desktop…"); call("desktop_mode").catch(function (e) { closeOverlay(true); toast(e.message); }); })
@@ -202,6 +204,8 @@ var vc = (function () {
       if (!overlay) {
         var rowEl = cur.parentNode;
         if (rowEl.classList.contains("row")) { var off = Math.max(0, cur.offsetLeft - window.innerWidth * 0.35); rowEl.style.transform = "translateX(" + (-off) + "px)"; }
+        var pgEl = rowEl.closest(".page");
+        if (pgEl) { var top = rowEl.offsetTop, h = pgEl.clientHeight; pgEl.scrollTo({ top: top + rowEl.offsetHeight > h ? top - h * 0.3 : 0, behavior: "smooth" }); }
         var ht = document.getElementById("ht"), hd = document.getElementById("hd");
         if (ht && cur._o && cur._o.desc && tab !== 1) { ht.textContent = cur._o.title; hd.textContent = cur._o.desc; }
       }
@@ -240,7 +244,7 @@ var vc = (function () {
     if (kind === "button") return input(p);
     if (kind === "pad") {
       var c = document.getElementById("pad");
-      if (p.event === "connected") { S.pads = p.name; c.textContent = "🎮 " + p.name.replace(/Microsoft X-Box 360 pad|Xbox Wireless Controller/i, "Xbox controller"); c.className = "chip ok"; sfx("notify"); toast("Controller connected: " + p.name); }
+      if (p.event === "connected") { S.pads = p.name; c.textContent = p.name.replace(/Microsoft X-Box 360 pad|Xbox Wireless Controller/i, "Xbox controller"); c.className = "chip ok"; sfx("notify"); toast("Controller connected: " + p.name); }
       else { S.pads = ""; c.textContent = "No controller"; c.className = "chip"; toast("Controller disconnected"); }
     }
     if (kind === "install") { var ip = document.getElementById("instprog"); if (ip) ip.textContent = p.text; if (p.done) { sfx(p.ok ? "notify" : "back"); toast(p.ok ? "Installed" : p.text); refreshEmus(); } }
