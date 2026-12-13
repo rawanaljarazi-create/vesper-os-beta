@@ -58,6 +58,18 @@
         "set_hostname": "setup.write",
         "finish": "setup.write"
       }
+    },
+    "games": {
+      "owner": "root",
+      "methods": {
+        "library": "games.read",
+        "emulators": "games.read",
+        "stats": "games.read",
+        "controllers": "games.read",
+        "launch_plan": "games.launch",
+        "record_play": "games.launch",
+        "set_controller": "games.write"
+      }
     }
   },
   "grants": {
@@ -68,7 +80,9 @@
       "backups.read",
       "pairing.read",
       "recovery.read",
-      "setup.read"
+      "setup.read",
+      "games.read",
+      "games.launch"
     ],
     "uid:0": [
       "*"

@@ -1,0 +1,6 @@
+[Unit]
+Description=VesperOS: switch to %i mode (Console or Desktop)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/vesper/vesper-mode %i

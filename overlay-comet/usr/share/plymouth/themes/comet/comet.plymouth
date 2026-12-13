@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Comet
+Description=Comet boot splash
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/comet
+ScriptFile=/usr/share/plymouth/themes/comet/comet.script

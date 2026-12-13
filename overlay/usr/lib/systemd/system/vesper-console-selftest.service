@@ -1,0 +1,13 @@
+[Unit]
+Description=Comet self-test (only with vesper.test=1 on the kernel command line)
+ConditionKernelCommandLine=vesper.test=1
+After=gdm.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/vesper/vesper-console-selftest
+StandardOutput=tty
+TTYPath=/dev/ttyS0
+
+[Install]
+WantedBy=graphical.target

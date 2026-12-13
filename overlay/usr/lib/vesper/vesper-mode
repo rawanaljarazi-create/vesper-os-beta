@@ -1,0 +1,21 @@
+#!/bin/sh
+# vesper-mode console|desktop — set the seat user's session and restart the login manager.
+# Started as vesper-mode@<mode>.service (polkit lets the active local user start only this unit).
+set -eu
+mode=${1:?console|desktop}
+case "$mode" in console) sess=vesper-console ;; desktop) sess=gnome ;; *) echo "unknown mode" >&2; exit 2 ;; esac
+uid=""
+for s in $(loginctl list-sessions --no-legend | awk '{print $1}'); do
+	u=$(loginctl show-session "$s" -p User --value); seat=$(loginctl show-session "$s" -p Seat --value)
+	[ "$seat" = seat0 ] && [ "$u" -ge 1000 ] && { uid=$u; break; }
+done
+[ -n "$uid" ] || { echo "no seat0 user session" >&2; exit 1; }
+user=$(getent passwd "$uid" | cut -d: -f1)
+busctl call org.freedesktop.Accounts "/org/freedesktop/Accounts/User$uid" org.freedesktop.Accounts.User SetSession s "$sess" 2>/dev/null || true
+busctl call org.freedesktop.Accounts "/org/freedesktop/Accounts/User$uid" org.freedesktop.Accounts.User SetXSession s "$sess" 2>/dev/null || true
+f=/var/lib/AccountsService/users/$user
+mkdir -p /var/lib/AccountsService/users
+if [ -f "$f" ] && grep -q '^Session=' "$f"; then sed -i "s/^Session=.*/Session=$sess/" "$f"; else printf '[User]\nSession=%s\nSystemAccount=false\n' "$sess" >> "$f"; fi
+echo "vesper-mode: $user -> $sess"
+sleep 1
+systemctl restart gdm.service
