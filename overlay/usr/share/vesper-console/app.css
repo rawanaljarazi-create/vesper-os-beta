@@ -98,3 +98,5 @@ main{height:76vh}
 footer{background:var(--glass);backdrop-filter:blur(16px);padding:1.4vh 4vw}
 .chip.ok:before{content:"";display:inline-block;width:1vh;height:1vh;border-radius:50%;background:#2fbf71;margin-right:.6vw;box-shadow:0 0 .8vh #2fbf71}
 .page{overflow-y:auto;scrollbar-width:none}.page::-webkit-scrollbar{display:none}
+.toggle,.bar{display:inline-block;vertical-align:middle;flex:none}.item .v{display:flex;align-items:center;gap:.8vw}.hero .d{margin-bottom:.4vh}
+.list{margin-top:2.2vh}.stats{margin-top:2.2vh}.hero{margin-bottom:.6vh}

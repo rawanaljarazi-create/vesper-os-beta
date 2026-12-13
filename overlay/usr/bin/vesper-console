@@ -26,6 +26,17 @@ DATA = os.path.expanduser("~/.local/share/vesper-console")
 LOG = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "vesper-console.log")
 DEFAULTS = {"theme": "pop", "music": True, "musicVolume": 0.55, "sfx": True, "sfxVolume": 0.8,
             "track": "lobby", "customTrack": "", "raUser": "", "fullscreenGames": True}
+OFFLINE = """<html><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;
+background:#eef0f8;font-family:Inter,sans-serif;color:#1d2140;cursor:none"><div style="text-align:center">
+<div style="font-size:6vh;font-weight:800">%(name)s needs the internet</div>
+<p style="font-size:2.4vh;color:#5d6386">Connect to Wi-Fi or Ethernet in Desktop mode, then try again.<br>
+Press Home or View on your controller to go back.</p><p style="font-size:1.6vh;color:#8a8fb0">%(err)s</p></div></body></html>"""
+
+
+def GLib_markup(t):
+    return (t or "").replace("&", "&amp;").replace("<", "&lt;")
+
+
 TV_UA = ("Mozilla/5.0 (Linux; Tizen 2.3) AppleWebKit/538.1 (KHTML, like Gecko)"
          "Version/2.3 TV Safari/538.1")
 
@@ -486,6 +497,12 @@ class Console:
         st.set_enable_media(True)
         st.set_media_playback_requires_user_gesture(False)
         view.load_uri(self.URLS[which])
+        name = {"youtube": "YouTube", "plex": "Plex"}[which]
+
+        def failed(v, event, uri, err):
+            v.load_html(OFFLINE % {"name": name, "err": GLib_markup(err.message)}, None)
+            return True
+        view.connect("load-failed", failed)
         win.set_child(view)
         self.kiosk = (win, view)
         self.audio.duck(True)
