@@ -6,11 +6,15 @@ ConditionPathExists=/var/lib/vesper/oobe-pending
 # whenever the splash is running. We stop Plymouth ourselves, right before taking tty1.
 After=systemd-user-sessions.service vespercore-setup.service plymouth-start.service vesper-next-firstboot.service
 Wants=vespercore-setup.service
+# Type=oneshot: Before= only holds gdm back until this unit has finished starting. With Type=simple that
+# is the moment cage is exec'd, so gdm came up at the same time, took the screen and showed its login
+# screen on a system with no account yet. As a oneshot, gdm waits until the setup window has closed.
 Before=display-manager.service
 Conflicts=getty@tty1.service
 
 [Service]
-Type=simple
+Type=oneshot
+TimeoutStartSec=infinity
 User=vesper-oobe
 PAMName=login
 TTYPath=/dev/tty1
