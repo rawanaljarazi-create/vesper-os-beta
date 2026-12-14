@@ -1,0 +1,70 @@
+#!/bin/bash
+# comet-install-updater.sh — give an installed Comet the in-place updater (from Comet @TARGET@).
+#
+#   curl -fsSL https://github.com/rawanaljarazi-create/vesper-os-beta/releases/download/comet-@TARGET@/comet-install-updater.sh | sudo bash
+#       installs "Settings > Check for updates" (and the Settings scroll fix), then restarts the Comet session
+#   curl -fsSL .../comet-install-updater.sh | sudo bash -s -- --update-now
+#       the same, then updates the whole system to the newest Comet release right away (no reinstall)
+#
+# What it installs: /usr/sbin/vesper-comet-update, its systemd unit and polkit rule, comet-install, and the
+# console program and home-screen files from Comet @TARGET@. Files it replaces are backed up to
+# /var/lib/vesper/updater-bootstrap-<time>/. /home, settings and games are not touched.
+# It refuses to run on the live USB. Options: --update-now, --no-restart, --help.
+set -euo pipefail
+# everything is in main(): when piped into bash, the payload after main's call is still unread stdin
+main() {
+NOW=0 RESTART=1
+for a in "$@"; do case "$a" in
+	--update-now) NOW=1 ;; --no-restart) RESTART=0 ;;
+	-h|--help) echo "usage: curl -fsSL <url>/comet-install-updater.sh | sudo bash [-s -- --update-now|--no-restart]"; exit 0 ;;
+	*) echo "comet-install-updater: unknown option $a" >&2; exit 2 ;;
+esac; done
+die() { printf 'comet-install-updater: %s\n' "$*" >&2; exit 1; }
+say() { printf '==> %s\n' "$*"; }
+[ "$(id -u)" -eq 0 ] || die "run it with sudo: curl -fsSL <url> | sudo bash"
+ROOT=${COMET_BOOTSTRAP_ROOT:-}
+if grep -qw 'boot=casper' /proc/cmdline 2>/dev/null || [ -d "$ROOT/cdrom/casper" ] || [ -d "$ROOT/run/live/medium" ]; then
+	die "this is the Comet live USB. The updater is for an installed Comet; the USB itself is never updated. Install Comet first (sudo comet-install), or boot the newer USB."
+fi
+[ -f "$ROOT/etc/comet-release" ] || die "this is not a Comet system (no /etc/comet-release)"
+CUR=$(sed -n 's/^VERSION=//p' "$ROOT/etc/comet-release" | tr -d '"')
+BRAND=$(sed -n 's/^BRAND=//p' "$ROOT/etc/comet-release" | tr -d '"'); BRAND=${BRAND:-Comet}
+say "$BRAND $CUR found; installing the updater from $BRAND @TARGET@"
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+# the payload follows the __PAYLOAD__ line: read from the file, or, when piped into bash, from stdin
+if [ -f "$0" ] && grep -q '^__PAYLOAD__$' "$0" 2>/dev/null; then
+	sed -n '/^__PAYLOAD__$/,$p' "$0" | tail -n +2 > "$TMP/p.b64"
+else
+	sed -n '/^__PAYLOAD__$/,$p' | tail -n +2 > "$TMP/p.b64"
+fi
+[ -s "$TMP/p.b64" ] || die "the payload is missing (download the script again)"
+mkdir -p "$TMP/root"; base64 -d "$TMP/p.b64" | tar -C "$TMP/root" -xzf - || die "the payload is damaged (download the script again)"
+BK="$ROOT/var/lib/vesper/updater-bootstrap-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$BK"
+(cd "$TMP/root" && find . -type f ! -name '*.new' | sed 's|^\./||') > "$TMP/list"
+while read -r f; do
+	if [ -e "$ROOT/$f" ]; then mkdir -p "$BK/$(dirname "$f")"; cp -a "$ROOT/$f" "$BK/$f"; fi
+	mkdir -p "$ROOT/$(dirname "$f")"
+	case "$f" in usr/sbin/*|usr/bin/*) m=0755 ;; *) m=0644 ;; esac
+	install -m "$m" "$TMP/root/$f" "$ROOT/$f"
+	# brand the console files; the About line shows the version that is really installed
+	case "$f" in usr/bin/vesper-console|usr/share/vesper-console/*) sed -i "s/@BRAND@/$BRAND/g; s/@VERSION@/$CUR/g" "$ROOT/$f" ;; esac
+done < "$TMP/list"
+[ -f "$ROOT/etc/vesper/comet-update.conf" ] || install -m 0644 "$TMP/root/etc/vesper/comet-update.conf.new" "$ROOT/etc/vesper/comet-update.conf"
+say "installed: vesper-comet-update, comet-install, the polkit rule and the new Settings (replaced files backed up in ${BK#"$ROOT"})"
+if [ -z "$ROOT" ] && [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+if [ "$NOW" = 1 ]; then
+	say "updating $BRAND $CUR in place now"
+	if [ -n "$ROOT" ]; then chroot "$ROOT" /usr/sbin/vesper-comet-update apply; else /usr/sbin/vesper-comet-update apply; fi
+	say "done. Restart to start the new system:  sudo reboot"
+	exit 0
+fi
+if [ "$RESTART" = 1 ] && [ -z "$ROOT" ] && [ -d /run/systemd/system ]; then
+	say "restarting the $BRAND session (you may be asked to log in again)"
+	systemctl start --no-block vesper-mode@console.service || true
+fi
+say "open Settings > Check for updates to update $BRAND without reinstalling"
+exit 0
+}
+main "$@"; exit $?
+__PAYLOAD__
