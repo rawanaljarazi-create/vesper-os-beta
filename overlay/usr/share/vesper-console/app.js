@@ -145,6 +145,60 @@ var vc = (function () {
     bs.appendChild(del); bs.appendChild(ok); s.appendChild(bs); rowsK.push([del, ok]);
     openOverlay(s, null); overlay.rows = rowsK; show(); paint();
   }
+  // ---------------------------------------------------------------- system update
+  var upd = null;   // last check result while the update sheet is open
+  function updShow(title, html, buttons, progress) {
+    var s = el("div", "sheet upd");
+    s.innerHTML = '<div class="updhead"><div class="updlogo"><i></i></div><div><h1>' + esc(title) + "</h1>" +
+      '<p class="updver">Installed: @BRAND@ ' + esc((upd && upd.installed) || S.version || "@VERSION@") + "</p></div></div>" + html +
+      (progress != null ? '<div class="updbar"><i id="updfill" style="width:' + progress + '%"></i></div><p id="updtext" class="updtext"></p>' : "");
+    var b = el("div", "btns"); buttons.forEach(function (x) { b.appendChild(x); }); s.appendChild(b);
+    openOverlay(s, buttons.length ? buttons : null);
+  }
+  function notesHTML(t) {
+    var lines = String(t || "").split("\n").filter(function (l) { return /^\s*[-*] /.test(l); }).slice(0, 5);
+    if (!lines.length) return "";
+    return '<ul class="updnotes">' + lines.map(function (l) {
+      return "<li>" + esc(l.replace(/^\s*[-*] /, "")).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "$1") + "</li>"; }).join("") + "</ul>";
+  }
+  function updateSheet() {
+    upd = null;
+    updShow("Software update", '<p>Looking for a newer @BRAND@ release…</p><div class="updspin"></div>', []);
+    call("update_check").then(function (r) {
+      upd = r;
+      if (r.error) return updShow("Can't check right now", "<p>" + esc(r.error) + "</p>", [btn("Try again", updateSheet), btn("Close", function () { closeOverlay(); })]);
+      var close = btn("Close", function () { closeOverlay(); }), extra = [];
+      if (r.canRollback) extra.push(btn("Undo last update", updRollback));
+      if (!r.newer) {
+        return updShow("@BRAND@ is up to date", "<p>You have the newest release" + (r.latest ? " (" + esc(r.latest) + ")" : "") + ". You can still update the system packages; a snapshot is taken first.</p>" +
+          (r.live ? '<p class="legal">You are running @BRAND@ from the USB. Updates work once @BRAND@ is installed.</p>' : ""),
+          [btn("Update system packages", function () { updApply(r); })].concat(extra, [close]));
+      }
+      var mb = r.size ? " · " + (r.size / 1073741824).toFixed(1) + " GB download" : "";
+      updShow("@BRAND@ " + r.latest + " is available", '<p class="updver">' + esc(r.name || r.tag || "") + esc(mb) + "</p>" + notesHTML(r.notes) +
+        '<p class="legal">Your games, settings, play stats, covers, apps, account and Wi-Fi are kept. A snapshot of the current system is taken first, so you can go back.</p>' +
+        (r.live ? '<p class="legal">You are running @BRAND@ from the USB. Install @BRAND@ first, or boot the newer USB.</p>' : ""),
+        [btn("Update now", function () { updApply(r); }), btn("Not now", function () { closeOverlay(); })].concat(extra));
+    }, function (e) { updShow("Can't check right now", "<p>" + esc(e.message) + "</p>", [btn("Close", function () { closeOverlay(); })]); });
+  }
+  function updApply(r) {
+    sfx("select");
+    call("update_apply").then(function () {
+      updShow(r.newer ? "Updating to @BRAND@ " + r.latest : "Updating system packages", "<p>Keep @BRAND@ plugged in and don't turn it off.</p>", [], 0);
+    }, function (e) { updShow("Can't update", "<p>" + esc(e.message) + "</p>", [btn("Close", function () { closeOverlay(); })]); });
+  }
+  function updRollback() {
+    sfx("select");
+    call("update_rollback").then(function () { updShow("Going back", "<p>Putting the previous system back…</p>", [], 0); },
+      function (e) { updShow("Can't go back", "<p>" + esc(e.message) + "</p>", [btn("Close", function () { closeOverlay(); })]); });
+  }
+  function updEvent(p) {
+    var f = document.getElementById("updfill"), t = document.getElementById("updtext");
+    if (!p.done) { if (f) { f.style.width = p.pct + "%"; t.textContent = p.text; } return; }
+    sfx(p.ok ? "notify" : "back");
+    if (p.ok) updShow("Ready to restart", "<p>" + esc(p.text) + "</p>", [btn("Restart now", function () { call("power", { what: "reboot" }); }), btn("Later", function () { closeOverlay(); })], 100);
+    else updShow("The update stopped", "<p>" + esc(p.text) + "</p>", [btn("Close", function () { closeOverlay(); })]);
+  }
   // ---------------------------------------------------------------- pages
   function hero(t, d) { return '<div class="hero"><div class="t" id="ht">' + esc(t) + '</div><div class="d" id="hd">' + esc(d) + "</div></div>"; }
   function row(container, tiles) { var r = el("div", "row"); tiles.forEach(function (t) { r.appendChild(t); }); container.appendChild(r); rows.push(tiles); return r; }
@@ -207,6 +261,7 @@ var vc = (function () {
         item("Menu track", esc({ lobby: "Lobby", breeze: "Breeze", bloom: "Bloom", custom: "From ~/Music" }[s.track] || s.track), function () { var o = ["lobby", "breeze", "bloom"].concat(music.length ? ["custom"] : []); var nx = o[(o.indexOf(s.track) + 1) % o.length]; set({ track: nx, customTrack: nx === "custom" ? music[0].path : s.customTrack }); }),
         item("Theme", esc({ pop: "Pop", lagoon: "Lagoon", coral: "Coral", carbon: "Carbon" }[s.theme]), function () { var o = ["pop", "lagoon", "coral", "carbon"]; set({ theme: o[(o.indexOf(s.theme) + 1) % o.length] }); }),
         item("Controllers", esc(S.pads || "None connected"), function () { call("controllers").then(function (c) { toast(c.connected.length ? c.connected.map(function (x) { return x.name; }).join(", ") : "No controllers connected"); }); }),
+        item("Check for updates", "@BRAND@ " + esc(S.version || "@VERSION@"), updateSheet),
         item("About", "@BRAND@ @VERSION@ · built on VesperOS NEXT · VesperCore", function () { toast("@BRAND@ @VERSION@ — built on VesperOS NEXT (Ubuntu 26.04) with VesperCore services"); }),
         item("Desktop mode", "Switch to the GNOME desktop", function () { sfx("select"); showLaunch("Desktop mode", "Switching to the VesperOS desktop…"); call("desktop_mode").catch(function (e) { closeOverlay(true); toast(e.message); }); })
       ];
@@ -237,12 +292,26 @@ var vc = (function () {
       if (!overlay) {
         var rowEl = cur.parentNode;
         if (rowEl.classList.contains("row")) { var off = Math.max(0, cur.offsetLeft - window.innerWidth * 0.35); rowEl.style.transform = "translateX(" + (-off) + "px)"; }
-        var pgEl = rowEl.closest(".page");
-        if (pgEl) { var top = rowEl.offsetTop, h = pgEl.clientHeight; pgEl.scrollTo({ top: top + rowEl.offsetHeight > h ? top - h * 0.3 : 0, behavior: "smooth" }); }
+        scrollIntoPage(cur, rowEl);
         var ht = document.getElementById("ht"), hd = document.getElementById("hd");
         if (ht && cur._o && cur._o.desc) { ht.textContent = cur._o.title; hd.textContent = cur._o.desc; }
       }
     }
+  }
+  // Keep the focused cell fully on screen. The old code scrolled to the top of its parent: for a tile
+  // that is its .row, but list items (Settings, Stats, Music) share one .list, so the page never
+  // scrolled past the first items and the bottom of Settings could not be reached.
+  function scrollIntoPage(cur, rowEl) {
+    var pgEl = cur.closest(".page"); if (!pgEl) return;
+    var box = rowEl.classList.contains("row") ? rowEl : cur;    // tiles: the whole row with its glow; list items: the item
+    var pr = pgEl.getBoundingClientRect(), br = box.getBoundingClientRect(), foot = document.querySelector("footer");
+    var bottom = Math.min(pr.bottom, foot ? foot.getBoundingClientRect().top : pr.bottom), m = window.innerHeight * 0.035;
+    var y = pgEl.scrollTop, target = y;
+    if (fr === 0) target = 0;                                     // first row: show the page title too
+    else if (br.bottom + m > bottom) target = y + br.bottom + m - bottom;
+    else if (br.top - m < pr.top) target = y - (pr.top - (br.top - m));
+    target = Math.max(0, Math.min(target, pgEl.scrollHeight - pgEl.clientHeight));
+    if (Math.abs(target - y) > 1) pgEl.scrollTo({ top: target, behavior: "smooth" });
   }
   function move(dr, dc) {
     var o = overlay;
@@ -282,6 +351,7 @@ var vc = (function () {
     }
     if (kind === "install") { var ip = document.getElementById("instprog"); if (ip) ip.textContent = p.text; if (p.done) { sfx(p.ok ? "notify" : "back"); toast(p.ok ? "Installed" : p.text); refreshEmus(); } }
     if (kind === "cover") return setCover(p.id, p.url);
+    if (kind === "update") return updEvent(p);
     if (kind === "exited") { refreshFor(tab); if (p.id) toast("Played " + hrs(p.seconds)); }
   }
   document.addEventListener("keydown", function (e) {

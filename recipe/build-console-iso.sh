@@ -14,7 +14,7 @@ REPO=$(dirname "$HERE")
 WORK=${1:?usage: $0 WORKDIR OUT.iso}
 COMP=${VESPER_SQUASH_COMP:-zstd}
 BRAND=${BRAND:-Comet}
-VERSION=${VERSION:-1.0.0-alpha5}
+VERSION=${VERSION:-1.0.0-alpha6}
 LABEL=${LABEL:-COMET}
 SLUG=${SLUG:-comet}
 TESTSFX=""; [ "${COMET_TEST:-0}" = 1 ] && TESTSFX="-test"

@@ -1,0 +1,10 @@
+[Unit]
+Description=Comet: %i the system update (vesper-comet-update)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/vesper-comet-update %i
+TimeoutStartSec=3h
+Nice=5
+IOSchedulingClass=idle

@@ -1,0 +1,365 @@
+#!/bin/bash
+# vesper-comet-update — update an installed Comet system in place, from its GitHub releases.
+#
+#   vesper-comet-update check            JSON: installed version, newest comet-* release, notes, ISO URL
+#   vesper-comet-update apply            snapshot, download + verify the ISO, put the new system in a fresh
+#                                        btrfs subvolume, carry the machine's state over, swap it in as @,
+#                                        then the normal package update (apt). Reboot to finish.
+#   vesper-comet-update rollback         put the previous system (@prev-*) back as @ (reboot to finish)
+#   vesper-comet-update status           JSON progress of a running/finished apply (what the console polls)
+#
+# Started by the console as vesper-comet-update@apply.service / @rollback.service (polkit: active local
+# user, those two units only). Never touches /home: it is its own partition on fresh installs.
+#
+# Release source (config /etc/vesper/comet-update.conf, or the environment, environment wins):
+#   COMET_UPDATE_REPO=owner/repo           default rawanaljarazi-create/vesper-os-beta
+#   COMET_UPDATE_SOURCE=                   empty: GitHub API. Or a releases JSON URL/file, or a local .iso
+#                                          path / http(s) URL of an ISO (offline testing; the version is read
+#                                          from the ISO itself, its .sha256 must sit next to it)
+#   COMET_UPDATE_PACKAGES=1                run the apt package update after the image update
+# Test hooks: COMET_UPDATE_ROOT (the "running" root, default /), COMET_UPDATE_TOP (btrfs top level
+# mounted already), COMET_UPDATE_NO_BOOT=1 (skip initramfs/GRUB), COMET_UPDATE_WORK, COMET_UPDATE_STATUS.
+set -euo pipefail
+umask 022
+CONF=${COMET_UPDATE_CONF:-/etc/vesper/comet-update.conf}
+if [ -f "$CONF" ]; then
+	while IFS='=' read -r k v; do
+		case "$k" in COMET_UPDATE_REPO|COMET_UPDATE_SOURCE|COMET_UPDATE_PACKAGES)
+			[ -n "${!k:-}" ] || export "$k=$(printf '%s' "$v" | sed 's/^"//; s/"$//')" ;; esac
+	done < <(grep -E '^[A-Z_]+=' "$CONF")
+fi
+REPO=${COMET_UPDATE_REPO:-rawanaljarazi-create/vesper-os-beta}
+SOURCE=${COMET_UPDATE_SOURCE:-}
+PACKAGES=${COMET_UPDATE_PACKAGES:-1}
+SYS=${COMET_UPDATE_ROOT:-/}; SYS=${SYS%/}
+RUN=/run/vesper-comet-update
+STATUS=${COMET_UPDATE_STATUS:-$RUN/status.json}
+UA="vesper-comet-update/1"
+TOP="" ISOMNT="" NEWSUB="" DL="" OWN_TOP=0 STEP=start
+
+die_plain() { printf 'vesper-comet-update: %s\n' "$*" >&2; exit 1; }
+log() { printf '==> %s\n' "$*" >&2; }
+status() { # STAGE PCT TEXT [done ok]
+	mkdir -p "$(dirname "$STATUS")"
+	python3 - "$STATUS" "$@" <<'PY'
+import json, os, sys, time
+f, stage, pct, text = sys.argv[1:5]
+done = len(sys.argv) > 5 and sys.argv[5] == "1"; ok = len(sys.argv) > 6 and sys.argv[6] == "1"
+d = {"stage": stage, "pct": int(float(pct)), "text": text, "done": done, "ok": ok, "time": int(time.time())}
+for k in ("COMET_FROM", "COMET_TO"):
+    if os.environ.get(k): d[k[6:].lower()] = os.environ[k]
+tmp = f + ".tmp"; json.dump(d, open(tmp, "w")); os.chmod(tmp, 0o644); os.replace(tmp, f)
+PY
+	log "$3"
+}
+fail() { trap - ERR; cleanup; status error 0 "$*" 1 0; exit 1; }
+
+installed_version() { sed -n 's/^VERSION=//p' "$SYS/etc/comet-release" 2>/dev/null | head -n1 | tr -d '"'; }
+
+is_live() {
+	[ -n "${COMET_UPDATE_ROOT:-}" ] && return 1
+	grep -qw 'boot=casper' /proc/cmdline 2>/dev/null || [ -d /cdrom/casper ] || [ -d /run/live/medium ]
+}
+
+# ---------------------------------------------------------------- check
+fetch_json() { # URL|FILE OUT
+	case "$1" in
+		http://*|https://*) curl -fsSL --max-time 25 -A "$UA" -H 'Accept: application/vnd.github+json' "$1" -o "$2" ;;
+		*) cp "$1" "$2" ;;
+	esac
+}
+
+check() { # prints JSON
+	local cur tmp
+	cur=$(installed_version); tmp=$(mktemp)
+	case "$SOURCE" in
+		*.iso)
+			# local/offline source: the version comes from the ISO itself (/.disk/info)
+			local info="" ver size=0
+			case "$SOURCE" in
+				http://*|https://*) info=$(curl -fsSL --max-time 15 "${SOURCE%.iso}.info" 2>/dev/null || true)
+					size=$(curl -fsIL --max-time 15 "$SOURCE" 2>/dev/null | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: //p' | tail -n1) ;;
+				*) [ -f "$SOURCE" ] || { rm -f "$tmp"; echo '{"error":"The update source '"$SOURCE"' does not exist.","installed":"'"$cur"'"}'; return 0; }
+					info=$(xorriso -osirrox on -indev "$SOURCE" -cat /.disk/info 2>/dev/null || true)
+					size=$(stat -c %s "$SOURCE") ;;
+			esac
+			ver=$(printf '%s' "$info" | sed -n 's/^[A-Za-z]* \([0-9][^ ]*\).*/\1/p' | head -n1)
+			rm -f "$tmp"
+			python3 - "$cur" "$ver" "$SOURCE" "${size:-0}" <<'PY'
+import json, sys
+sys.path.insert(0, "/usr/lib/vesper")
+cur, ver, src, size = sys.argv[1:5]
+import re
+def key(v):
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)(\d+))?$", v or "")
+    if not m: return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), {"alpha": 0, "beta": 1, "rc": 2}.get(m.group(4), 3), int(m.group(5) or 0))
+print(json.dumps({"installed": cur, "latest": ver or None, "tag": "comet-" + ver if ver else None, "name": "Comet " + ver if ver else None,
+  "notes": "Update image from the local source " + src + ".", "iso": src, "sha256": src + ".sha256", "size": int(size or 0),
+  "url": src, "source": "local", "newer": bool(ver and key(ver) and key(cur) and key(ver) > key(cur))}))
+PY
+			return 0 ;;
+		"") fetch_json "https://api.github.com/repos/$REPO/releases?per_page=50" "$tmp" 2>/dev/null \
+				|| { rm -f "$tmp"; echo '{"error":"Could not reach GitHub. Check the network connection and try again.","offline":true,"installed":"'"$cur"'"}'; return 0; } ;;
+		*) fetch_json "$SOURCE" "$tmp" 2>/dev/null || { rm -f "$tmp"; echo '{"error":"Could not read the update source '"$SOURCE"'.","offline":true,"installed":"'"$cur"'"}'; return 0; } ;;
+	esac
+	python3 - "$tmp" "$cur" <<'PY'
+import json, re, sys
+rels, cur = json.load(open(sys.argv[1])), sys.argv[2]
+def key(v):  # 1.0.0-alpha6 < 1.0.0-beta1 < 1.0.0
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)(\d+))?$", v or "")
+    if not m: return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), {"alpha": 0, "beta": 1, "rc": 2}.get(m.group(4), 3), int(m.group(5) or 0))
+best = None
+for r in rels:
+    tag = r.get("tag_name", "")
+    if r.get("draft") or not tag.startswith("comet-"): continue
+    ver = tag[len("comet-"):]
+    if key(ver) is None: continue
+    assets = {a["name"]: a for a in r.get("assets", [])}
+    iso = next((a for n, a in assets.items() if n.endswith("-x86_64.iso")), None)
+    if not iso or iso["name"] + ".sha256" not in assets: continue
+    if best is None or key(ver) > key(best["latest"]):
+        best = {"latest": ver, "tag": tag, "name": r.get("name") or tag, "notes": (r.get("body") or "")[:4000],
+                "url": r.get("html_url"), "iso": iso["browser_download_url"],
+                "sha256": assets[iso["name"] + ".sha256"]["browser_download_url"], "size": iso.get("size", 0),
+                "prerelease": bool(r.get("prerelease"))}
+out = {"installed": cur, "latest": None}
+if best: out.update(best)
+out["newer"] = bool(best and key(cur) is not None and key(best["latest"]) > key(cur))
+print(json.dumps(out))
+PY
+	rm -f "$tmp"
+}
+
+jget() { python3 -c 'import json,sys; v=json.loads(sys.argv[1]).get(sys.argv[2]); print("" if v is None else v)' "$1" "$2"; }
+
+# ---------------------------------------------------------------- helpers for apply
+free_bytes() { df -B1 --output=avail "$1" | tail -n1 | tr -d ' '; }
+human() { numfmt --to=iec --suffix=B "$1" 2>/dev/null || echo "$1 bytes"; }
+
+cleanup() {
+	set +e
+	[ -n "$ISOMNT" ] && mountpoint -q "$ISOMNT" && umount "$ISOMNT"
+	if [ -n "$NEWSUB" ] && [ -d "$NEWSUB" ]; then
+		for d in boot/efi boot run sys proc dev/pts dev; do mountpoint -q "$NEWSUB/$d" && umount -l "$NEWSUB/$d"; done
+		btrfs subvolume delete "$NEWSUB" >/dev/null 2>&1
+	fi
+	NEWSUB=""
+	[ -n "$DL" ] && rm -f "$DL" "$DL.sha256" "$DL.part"
+	[ "$OWN_TOP" = 1 ] && mountpoint -q "$TOP" && umount "$TOP"
+	OWN_TOP=0
+	set -e
+}
+
+on_err() {
+	local code=$? msg
+	trap - ERR
+	msg="The update did not finish, so nothing was changed. Your current system is still in place."
+	if [ -n "$TOP" ] && [ "$(free_bytes "$TOP" 2>/dev/null || echo 9999999999)" -lt 300000000 ]; then
+		msg="The disk ran out of space during the update, so nothing was changed. Free up some space and try again."
+	fi
+	cleanup
+	status error 0 "$msg (step: $STEP, code $code)" 1 0
+	exit 1
+}
+
+mount_top() {
+	if [ -n "${COMET_UPDATE_TOP:-}" ]; then TOP=$COMET_UPDATE_TOP; return; fi
+	local src fstype opts dev
+	read -r src fstype opts < <(findmnt -no SOURCE,FSTYPE,OPTIONS /)
+	[ "$fstype" = btrfs ] || fail "In-place updates need the btrfs layout of a fresh Comet install (this root is $fstype). Reinstall once from a Comet USB; after that, updates work from Settings."
+	case ",$opts," in *,subvol=/@,*|*,subvol=@,*) ;; *) fail "The system is not running from the @ subvolume (maybe after a manual rollback). Use Recovery, or reinstall." ;; esac
+	dev=${src%%\[*}
+	TOP=$RUN/top; mkdir -p "$TOP"
+	mountpoint -q "$TOP" || mount -o subvolid=5 "$dev" "$TOP"
+	OWN_TOP=1
+}
+
+# State that belongs to this machine and its users, copied from the running system into the new one.
+CARRY_FILES="etc/passwd etc/group etc/shadow etc/gshadow etc/subuid etc/subgid etc/hostname etc/hosts etc/fstab
+etc/crypttab etc/machine-id etc/timezone etc/localtime etc/default/locale etc/locale.conf etc/vconsole.conf
+etc/default/keyboard etc/default/grub etc/gdm3/custom.conf etc/vesper/update-channel etc/vesper/comet-update.conf"
+CARRY_DIRS="etc/NetworkManager/system-connections var/lib/iwd var/lib/NetworkManager var/lib/bluetooth
+var/lib/AccountsService var/lib/flatpak var/lib/vesper-games var/lib/vesper etc/ssh etc/sudoers.d
+var/lib/systemd/timesync root var/lib/machines etc/vesper/migrated-from-4"
+
+carry_state() { # OLD NEW
+	local o=$1 n=$2 f d
+	for f in $CARRY_FILES; do
+		[ -e "$o/$f" ] || [ -L "$o/$f" ] || continue
+		mkdir -p "$n/$(dirname "$f")"; rm -f "$n/$f"; cp -a "$o/$f" "$n/$f"
+	done
+	for d in $CARRY_DIRS; do
+		[ -d "$o/$d" ] || continue
+		rm -rf --one-file-system "$n/$d"; mkdir -p "$n/$(dirname "$d")"
+		# reflinks on btrfs: Flatpaks and play stats come along without using new space
+		cp -a --reflink=auto "$o/$d" "$n/$d"
+	done
+	rm -f "$n/etc/sudoers.d/casper" "$n/etc/sudoers.d/vesper-live"
+	rm -f "$n/var/lib/vesper/oobe-pending" "$n/var/lib/vesper/recovery-request"
+	rm -rf "$n/var/lib/vesper/snapshots"/* 2>/dev/null || true
+}
+
+boot_setup() { # NEW  — kernel onto the /boot partition, initramfs + GRUB for the new system, packages
+	local n=$1
+	if [ "${COMET_UPDATE_NO_BOOT:-0}" = 1 ]; then log "test mode: skipping initramfs/GRUB/packages"; return 0; fi
+	if mountpoint -q /boot; then
+		# fresh layout: /boot is its own partition. The new kernel goes there next to the old one (so a
+		# rollback still has its kernel), and the subvolume's own /boot stays an empty mount point.
+		cp -a --no-preserve=ownership "$n"/boot/vmlinuz-* "$n"/boot/config-* "$n"/boot/System.map-* /boot/ 2>/dev/null || true
+		find "$n/boot" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+	fi
+	for d in dev dev/pts proc sys run boot; do mkdir -p "$n/$d"; done
+	mount --bind /dev "$n/dev"; mount --bind /dev/pts "$n/dev/pts"; mount -t proc proc "$n/proc"
+	mount --bind /sys "$n/sys"; mount -t tmpfs tmpfs "$n/run"
+	if mountpoint -q /boot; then mount --bind /boot "$n/boot"; fi
+	if mountpoint -q /boot/efi; then mkdir -p "$n/boot/efi"; mount --bind /boot/efi "$n/boot/efi"; fi
+	if [ "$PACKAGES" = 1 ]; then
+		STEP=packages; status packages 88 "Updating system packages"
+		mkdir -p "$n/run/systemd/resolve"; cp -L /etc/resolv.conf "$n/run/systemd/resolve/stub-resolv.conf" 2>/dev/null || true
+		chroot "$n" /bin/sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get -y -q full-upgrade && apt-get clean' >/var/log/vesper-comet-update-apt.log 2>&1 \
+			|| log "package update failed (see /var/log/vesper-comet-update-apt.log); the image update is still complete"
+		rm -rf "$n"/var/lib/apt/lists/* 2>/dev/null || true
+	fi
+	STEP=boot; status boot 94 "Preparing the new system to start"
+	chroot "$n" /bin/sh -c 'systemd-sysusers >/dev/null 2>&1; systemd-tmpfiles --create >/dev/null 2>&1
+		dpkg --purge --force-depends casper lupin-casper >/dev/null 2>&1 || true
+		update-initramfs -u -k all >/dev/null && update-grub >/dev/null 2>&1'
+	for d in boot/efi boot run sys proc dev/pts dev; do if mountpoint -q "$n/$d"; then umount -l "$n/$d"; fi; done
+	return 0
+}
+
+download() { # URL OUT SIZE
+	local url=$1 out=$2 size=$3 have pid pct
+	curl -fsSL -A "$UA" --retry 3 -o "$out.part" "$url" & pid=$!
+	while kill -0 "$pid" 2>/dev/null; do
+		have=$(stat -c %s "$out.part" 2>/dev/null || echo 0)
+		if [ "${size:-0}" -gt 0 ]; then pct=$(( have * 100 / size )); else pct=0; fi
+		status download $(( 5 + pct * 50 / 100 )) "Downloading Comet $COMET_TO: $(human "$have") of $(human "$size")"
+		sleep 1
+	done
+	wait "$pid" || return 1
+	mv "$out.part" "$out"
+}
+
+apply_image() { # INFO_JSON
+	local info=$1 iso sha size need squash ts prev isofile
+	iso=$(jget "$info" iso); sha=$(jget "$info" sha256); size=$(jget "$info" size)
+	COMET_TO=$(jget "$info" latest); export COMET_TO
+	local WORK=${COMET_UPDATE_WORK:-$SYS/home/.comet-update}
+	mkdir -p "$WORK"; chmod 700 "$WORK"
+	mount_top
+	case "$iso" in
+		http://*|https://*)
+			STEP=space
+			need=$(( ${size:-2000000000} + 200000000 ))
+			[ "$(free_bytes "$WORK")" -ge "$need" ] || fail "Not enough free space for the download: Comet $COMET_TO needs $(human "$need") on /home and $(human "$(free_bytes "$WORK")") is free. Nothing was changed."
+			STEP=download
+			DL="$WORK/update.iso"
+			download "$iso" "$DL" "$size" || fail "The download failed. Check the network and try again. Nothing was changed."
+			curl -fsSL -A "$UA" -o "$DL.sha256" "$sha" || fail "Could not download the checksum. Nothing was changed."
+			status verify 56 "Verifying the download (SHA-256)"
+			[ "$(cut -d' ' -f1 "$DL.sha256")" = "$(sha256sum "$DL" | cut -d' ' -f1)" ] || fail "The download is damaged (SHA-256 mismatch), so it was deleted. Nothing was changed. Try again."
+			isofile=$DL ;;
+		*)
+			STEP=verify; status verify 50 "Verifying the update image (SHA-256)"
+			[ -f "$sha" ] || fail "No checksum file next to $iso. Nothing was changed."
+			[ "$(cut -d' ' -f1 "$sha")" = "$(sha256sum "$iso" | cut -d' ' -f1)" ] || fail "The update image failed its SHA-256 check. Nothing was changed."
+			isofile=$iso ;;
+	esac
+	STEP=mount
+	ISOMNT=$RUN/iso; mkdir -p "$ISOMNT"; mount -o loop,ro "$isofile" "$ISOMNT"
+	squash=$ISOMNT/casper/filesystem.squashfs
+	[ -f "$squash" ] || fail "That ISO is not a Comet image (no casper/filesystem.squashfs). Nothing was changed."
+	STEP=space
+	need=$(( $(cat "$ISOMNT/casper/filesystem.size" 2>/dev/null || echo 6000000000) * 6 / 10 + 500000000 ))
+	[ "$(free_bytes "$TOP")" -ge "$need" ] || fail "Not enough free space on the system partition: the new system needs about $(human "$need") and $(human "$(free_bytes "$TOP")") is free. Nothing was changed."
+	STEP=snapshot; status snapshot 58 "Taking a snapshot of the current system (for rollback)"
+	ts=$(date +%Y%m%d-%H%M%S)
+	if [ -z "${COMET_UPDATE_TOP:-}" ] && command -v vesper-core >/dev/null && vesper-core call snapshots create '{"label": "pre-comet-update"}' >/dev/null 2>&1; then :; else
+		mkdir -p "$TOP/@snapshots"; btrfs subvolume snapshot -r "$TOP/@" "$TOP/@snapshots/$ts-pre-comet-update" >/dev/null
+	fi
+	# earlier update leftovers: previous systems that are no longer running (the running one cannot be deleted)
+	for prev in "$TOP"/@prev-* "$TOP"/@rolledback-*; do
+		[ -d "$prev" ] || continue
+		btrfs subvolume delete "$prev" >/dev/null 2>&1 || true
+	done
+	STEP=unpack; status unpack 60 "Installing Comet $COMET_TO next to the current system"
+	NEWSUB=$TOP/@new-$ts
+	btrfs subvolume create "$NEWSUB" >/dev/null
+	unsquashfs -f -q -no-progress -d "$NEWSUB" "$squash" >/dev/null
+	umount "$ISOMNT"; ISOMNT=""
+	if [ -n "$DL" ]; then rm -f "$DL" "$DL.sha256"; fi
+	STEP=carry; status carry 80 "Keeping your account, Wi-Fi, settings, play stats and apps"
+	VESPER_INSTALL_LIB=1 . "${COMET_INSTALL_LIB:-/usr/sbin/vesper-install-next}"
+	set -euo pipefail
+	DRY=0; unlive_files "$NEWSUB" >&2
+	carry_state "$SYS" "$NEWSUB"
+	mkdir -p "$NEWSUB/home"
+	boot_setup "$NEWSUB"
+	STEP=swap; status swap 97 "Switching to the new system"
+	mkdir -p "$NEWSUB/var/lib/vesper"
+	printf '{"from": "%s", "to": "%s", "time": "%s", "previous": "@prev-%s"}\n' "$COMET_FROM" "$COMET_TO" "$ts" "$ts" > "$NEWSUB/var/lib/vesper/comet-last-update.json"
+	sync
+	mv "$TOP/@" "$TOP/@prev-$ts"
+	mv "$NEWSUB" "$TOP/@"
+	NEWSUB=""
+	sync
+}
+
+apply() {
+	COMET_FROM=$(installed_version); export COMET_FROM
+	[ "$(id -u)" -eq 0 ] || die_plain "run as root (the console starts vesper-comet-update@apply.service)"
+	mkdir -p "$RUN"
+	exec 9>"$RUN/lock"
+	flock -n 9 || die_plain "an update is already running"
+	[ -n "$COMET_FROM" ] || fail "This is not a Comet system (no /etc/comet-release)."
+	if is_live; then fail "Comet is running from the USB (live session). Updates only work on an installed Comet: install it first, or boot the newer Comet USB."; fi
+	trap on_err ERR
+	STEP=check; status check 2 "Checking for updates"
+	local info err
+	info=$(check)
+	err=$(jget "$info" error)
+	if [ -n "$err" ]; then fail "$err"; fi
+	if [ "$(jget "$info" newer)" = True ]; then
+		apply_image "$info"
+		cleanup; trap - ERR
+		status done 100 "Comet $COMET_TO is installed. Restart to start using it. Your games, settings and files were kept." 1 1
+	else
+		if [ "$PACKAGES" != 1 ]; then trap - ERR; status done 100 "Comet $COMET_FROM is up to date." 1 1; return 0; fi
+		STEP=snapshot; status snapshot 10 "Taking a snapshot of the current system (for rollback)"
+		vesper-core call snapshots create '{"label": "pre-update"}' >/dev/null 2>&1 || true
+		STEP=packages; status packages 30 "Comet $COMET_FROM is the newest. Updating system packages"
+		{ DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get -y -q full-upgrade && apt-get clean; } >/var/log/vesper-comet-update-apt.log 2>&1 \
+			|| fail "The package update failed. Details are in /var/log/vesper-comet-update-apt.log. Roll back from Recovery if anything misbehaves."
+		trap - ERR
+		status done 100 "Comet $COMET_FROM is up to date and system packages were updated. Restart to finish." 1 1
+	fi
+}
+
+rollback() {
+	[ "$(id -u)" -eq 0 ] || die_plain "run as root"
+	if is_live; then fail "Rollback only works on an installed Comet."; fi
+	trap on_err ERR
+	STEP=rollback; status rollback 20 "Putting the previous system back"
+	mount_top
+	local prev ts
+	prev=$(ls -d "$TOP"/@prev-* 2>/dev/null | sort | tail -n1 || true)
+	[ -n "$prev" ] || fail "There is no previous system to go back to. Snapshots are still in Recovery (VesperOS Recovery in the boot menu)."
+	ts=$(date +%Y%m%d-%H%M%S)
+	mv "$TOP/@" "$TOP/@rolledback-$ts"
+	mv "$prev" "$TOP/@"
+	sync
+	cleanup; trap - ERR
+	status done 100 "The previous system is back. Restart to finish." 1 1
+}
+
+case "${1:-}" in
+	check) check ;;
+	apply) apply ;;
+	rollback) rollback ;;
+	status) cat "$STATUS" 2>/dev/null || echo '{"stage":"idle"}' ;;
+	-h|--help|'') sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' ;;
+	*) die_plain "unknown command $1" ;;
+esac

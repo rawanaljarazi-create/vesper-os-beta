@@ -1,9 +1,9 @@
-# Comet 1.0.0-alpha5 (built on VesperOS NEXT)
+# Comet 1.0.0-alpha6 (built on VesperOS NEXT)
 
 Comet is the living-room / TV game console edition of VesperOS NEXT. It boots into a fullscreen,
 controller-first console UI and keeps the GNOME desktop one switch away ("Desktop mode").
 
-Build: `sudo recipe/build-console-iso.sh WORKDIR` → `WORKDIR/release/comet-1.0.0-alpha5-x86_64.iso` (label `COMET`).
+Build: `sudo recipe/build-console-iso.sh WORKDIR` → `WORKDIR/release/comet-1.0.0-alpha6-x86_64.iso` (label `COMET`).
 Branding is one set of variables at the top of the script: `BRAND`, `VERSION`, `LABEL`, `SLUG`.
 
 | Piece | Where |
@@ -15,6 +15,7 @@ Branding is one set of variables at the top of the script: `BRAND`, `VERSION`, `
 | VesperCore `games` | sandboxed service: library scan of ~/Games/<system> + Steam manifests, validated launch plans, per-user play time, controller profiles |
 | Emulators | RetroArch + cores preinstalled (started with usr/share/vesper-console/retroarch-comet.cfg); shadPS4, Ryubing, Steam, Heroic, Lutris, Plex HTPC from Flathub on demand; Xenia Canary Linux build from the official GitHub releases on demand |
 | Media | YouTube TV web UI and Plex web in kiosk windows (controller mapped to keys; Home/View returns), local music player |
+| Updates | `usr/sbin/vesper-comet-update` (Settings → Check for updates): checks the GitHub releases of the repo for `comet-*` tags (pre-releases included, public API, no token), downloads the ISO with progress, checks its `.sha256`, takes a btrfs snapshot, unpacks the new system into a new subvolume next to `@`, carries over accounts, Wi-Fi, Flatpaks, play stats and machine settings, rebuilds initramfs + GRUB, runs the apt package update, then swaps it in as `@` (the old system stays as `@prev-*` for Undo). `/home` is a separate partition and is never touched. Runs as `vesper-comet-update@apply.service` / `@rollback.service` (polkit: active local user, those two units only). Source override: `/etc/vesper/comet-update.conf` |
 | Modes | `vesper-mode@desktop|console.service` (polkit: active local user only) |
 | Cover art | usr/lib/vesper/comet_covers.py, run by the console process (the sandboxed games service has no network). Order: your own art next to the game (cover.png/jpg, <game name>.png/jpg, covers/<game name>.png), art embedded in the dump (PS4 sce_sys/icon0.png, Switch homebrew .nro icon, STFS thumbnail, image inside an NSP), the local cache ~/.cache/comet/covers, then online with no API key: Steam library art (library_600x900) for Steam games, libretro-thumbnails (Named_Boxarts, then Named_Titles, then Named_Snaps) for retro systems. Games without art get a clean title card. No art is bundled |
 | Self-test | Only in COMET_TEST=1 builds: vesper.test=1 on the kernel command line drives the UI with a virtual Xbox pad, creates empty test games named like real dumps, and prints VCTEST lines on ttyS0. Release images contain no self-test and no test games |
@@ -26,6 +27,11 @@ Xbox One is left out because no usable emulator exists.
 - Removed the generated placeholder/demo games. The library only shows games you add.
 - Real cover art (see "Cover art" above). Switch commercial dumps keep their icon encrypted, and Comet never touches keys, so they get a cover from your own art only.
 - Empty library: a clean "Add your games" panel instead of fake tiles.
+
+## Changes in 1.0.0-alpha6
+- Settings scrolls to the bottom. Moving focus used to scroll the page to the top of the focused item's parent; for tiles that is their row, but every Settings item sits in one shared list, so the page never moved and the lower items (Desktop mode, About) stayed hidden below the screen edge. Focus now scrolls the focused item (or tile row) fully into view with smooth scrolling on every tab, keeping clear of the hint bar.
+- System updates in place: Settings → Check for updates shows the installed version, finds the newest Comet release on GitHub (pre-releases included), shows its notes, downloads and verifies the ISO, and installs it next to the current system without wiping the disk. /home, the user account and password, Wi-Fi, Comet settings, play stats, covers and Flatpaks are kept. A snapshot is taken first; "Undo last update" (or Recovery) brings the previous system back. It also runs the normal package update. It refuses to run from the live USB or without a network, and stops cleanly when the disk is too full.
+- Needs the btrfs layout of a fresh install (`vesper-install-next fresh`). Installs of alpha 5 or older do not have the updater: reinstall once from the alpha 6 USB, and later releases update in place.
 
 ## Changes in 1.0.0-alpha5
 - RetroArch now takes the keyboard. Its default input driver is `x` (X11), but Comet runs RetroArch as a native Wayland client under cage with no X11 window, so it never received a key: arrows, Enter, Esc and F1 did nothing. Comet now starts RetroArch with `--appendconfig /usr/share/vesper-console/retroarch-comet.cfg` (input driver `wayland`, udev gamepads, Home quits with a single press, Esc is B (back), Debian's paths repeated so a minimal user config still works). The settings apply on top of the user's own `~/.config/retroarch/retroarch.cfg`, which RetroArch no longer rewrites on exit.

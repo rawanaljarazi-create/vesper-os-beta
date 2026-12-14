@@ -437,4 +437,4 @@ main() {
 	esac
 }
 
-main "$@"
+[ "${VESPER_INSTALL_LIB:-0}" = 1 ] || main "$@"

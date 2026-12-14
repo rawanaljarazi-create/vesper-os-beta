@@ -391,7 +391,7 @@ class Console:
                 reply = {"ok": False, "error": str(e)}
             self.GLib.idle_add(lambda: self.view.evaluate_javascript(
                 "window.vc.reply(%d, %s)" % (msg["id"], json.dumps(json.dumps(reply))), -1, None, None, None, None, None) and False)
-        if msg["op"] in ("library", "emulators", "stats", "launch", "install", "music_list", "controllers"):
+        if msg["op"] in ("library", "emulators", "stats", "launch", "install", "music_list", "controllers", "update_check"):
             threading.Thread(target=work, daemon=True).start()
         else:
             work()
@@ -399,7 +399,7 @@ class Console:
     def handle(self, op, a):
         if op == "hello":
             return {"settings": self.s, "user": os.environ.get("USER", ""), "audio": self.audio.state(),
-                    "live": os.path.isdir("/cdrom/casper") or "boot=casper" in open("/proc/cmdline").read()}
+                    "live": self.is_live(), "version": self.comet_version()}
         if op == "sfx":
             self.GLib.idle_add(lambda: self.audio.play(a.get("name", "")) and False)
             return True
@@ -438,6 +438,10 @@ class Console:
             return True
         if op == "desktop_mode":
             return self.desktop_mode()
+        if op == "update_check":
+            return self.update_check()
+        if op in ("update_apply", "update_rollback"):
+            return self.update_start("apply" if op == "update_apply" else "rollback")
         if op == "power":
             subprocess.Popen(["systemctl", "poweroff" if a.get("what") == "off" else "reboot"])
             return True
@@ -664,6 +668,65 @@ class Console:
         p = subprocess.run(["systemctl", "start", "--no-block", "vesper-mode@desktop.service"], capture_output=True, text=True)
         if p.returncode:
             raise RuntimeError(p.stderr.strip() or "could not switch")
+        return True
+
+    # -- system update (vesper-comet-update; the root work runs as vesper-comet-update@apply|rollback.service)
+    UPD_STATUS = "/run/vesper-comet-update/status.json"
+
+    def is_live(self):
+        try:
+            return os.path.isdir("/cdrom/casper") or "boot=casper" in open("/proc/cmdline").read().split()
+        except OSError:
+            return False
+
+    def comet_version(self):
+        try:
+            for ln in open("/etc/comet-release"):
+                if ln.startswith("VERSION="):
+                    return ln.split("=", 1)[1].strip().strip('"')
+        except OSError:
+            pass
+        return "@VERSION@"
+
+    def update_check(self):
+        p = subprocess.run(["/usr/sbin/vesper-comet-update", "check"], capture_output=True, text=True, timeout=90)
+        try:
+            r = json.loads(p.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            raise RuntimeError((p.stderr.strip() or "the update check failed")[-200:])
+        r["live"] = self.is_live()
+        r["canRollback"] = (not r["live"]) and os.path.exists("/var/lib/vesper/comet-last-update.json")
+        return r
+
+    def update_start(self, what):
+        if self.is_live():
+            raise RuntimeError("Comet is running from the USB. Updates work once Comet is installed.")
+        try:
+            t0 = os.stat(self.UPD_STATUS).st_mtime
+        except OSError:
+            t0 = 0
+        p = subprocess.run(["systemctl", "start", "--no-block", "vesper-comet-update@%s.service" % what],
+                           capture_output=True, text=True)
+        if p.returncode:
+            raise RuntimeError(p.stderr.strip() or "could not start the update")
+        started = time.time()
+
+        def poll():
+            try:
+                st = os.stat(self.UPD_STATUS)
+                d = json.load(open(self.UPD_STATUS)) if st.st_mtime > t0 else None
+            except (OSError, ValueError):
+                d = None
+            if d:
+                self.emit("update", d)
+                if d.get("done"):
+                    return False
+            elif time.time() - started > 60:
+                self.emit("update", {"done": True, "ok": False, "pct": 0,
+                                     "text": "The updater did not start (journalctl -u vesper-comet-update@%s)." % what})
+                return False
+            return True
+        self.GLib.timeout_add(1000, poll)
         return True
 
     def activate(self, a):
