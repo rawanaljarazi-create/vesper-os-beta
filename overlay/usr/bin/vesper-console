@@ -319,12 +319,13 @@ class Console:
         import gi
         gi.require_version("Gtk", "4.0")
         gi.require_version("WebKit", "6.0")
-        from gi.repository import GLib, Gtk, WebKit
-        self.GLib, self.Gtk, self.WebKit = GLib, Gtk, WebKit
+        from gi.repository import GLib, Gdk, Gtk, WebKit
+        self.GLib, self.Gdk, self.Gtk, self.WebKit = GLib, Gdk, Gtk, WebKit
         self.s = load_settings()
         self.audio = Audio(self.s)
         self.player = Player(self.audio)
         self.kiosk = None
+        self.kiosk_offline = False
         self.running = {}
         self.cover_tried, self.cover_busy = set(), False
         self.app = Gtk.Application(application_id="org.vesperos.Console")
@@ -336,6 +337,40 @@ class Console:
             return self.kiosk_input(payload)
         js = "window.vc && window.vc.event(%s, %s)" % (json.dumps(kind), json.dumps(payload))
         self.view.evaluate_javascript(js, -1, None, None, None, None, None)
+
+    # -- keyboard: handled here, in the capture phase of every Comet window, so Home/Esc/Back work
+    # no matter which web view (home screen, YouTube, Plex, the offline page) has keyboard focus.
+    def nav_key(self, keyval, state, kiosk):
+        Gdk = self.Gdk
+        if state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK):
+            return False
+        K = Gdk
+        home = (K.KEY_Home, K.KEY_HomePage, K.KEY_KP_Home, K.KEY_Launch1)
+        back = (K.KEY_Escape, K.KEY_BackSpace, K.KEY_Back)
+        if keyval in home:
+            btn = "home"
+        elif keyval in back:
+            if kiosk and not self.kiosk_offline:
+                return False               # a live web app gets Esc/Backspace as its own Back
+            btn = "b"
+        elif kiosk:
+            return False                   # everything else goes to the web app untouched
+        else:
+            names = {K.KEY_Up: "up", K.KEY_Down: "down", K.KEY_Left: "left", K.KEY_Right: "right",
+                     K.KEY_Return: "a", K.KEY_KP_Enter: "a", K.KEY_q: "lb", K.KEY_Q: "lb",
+                     K.KEY_e: "rb", K.KEY_E: "rb", K.KEY_y: "y", K.KEY_Y: "y"}
+            btn = names.get(keyval)
+            if not btn:
+                return False
+        log("key", btn, "kiosk" if kiosk else "home")
+        self.GLib.idle_add(lambda: self.emit("button", btn) and False)
+        return True
+
+    def watch_keys(self, win, kiosk):
+        ctl = self.Gtk.EventControllerKey()
+        ctl.set_propagation_phase(self.Gtk.PropagationPhase.CAPTURE)
+        ctl.connect("key-pressed", lambda c, keyval, code, state: self.nav_key(keyval, state, kiosk))
+        win.add_controller(ctl)
 
     def on_message(self, ucm, value):
         msg = json.loads(value.to_string())
@@ -537,32 +572,49 @@ class Console:
             st.set_user_agent(TV_UA)
         st.set_enable_media(True)
         st.set_media_playback_requires_user_gesture(False)
+        self.kiosk_offline = False
         view.load_uri(self.URLS[which])
         name = {"youtube": "YouTube", "plex": "Plex"}[which]
 
         def failed(v, event, uri, err):
+            if self.kiosk is None or self.kiosk[1] is not v:
+                return True
+            self.kiosk_offline = True      # on the offline page Esc/Backspace/B go back too
             v.load_html(OFFLINE % {"name": name, "err": GLib_markup(err.message)}, None)
             return True
         view.connect("load-failed", failed)
         win.set_child(view)
         self.kiosk = (win, view)
+        self.watch_keys(win, True)
         self.audio.duck(True)
 
         def closed(*a):
             self.kiosk = None
+            self.kiosk_offline = False
             self.audio.duck(False)
             self.emit("kiosk", "closed")
+            self.GLib.idle_add(self.focus_home)
             return False
         win.connect("close-request", closed)
         win.present()
+        view.grab_focus()
         self.fullscreen_later(win)
+
+    def focus_home(self):
+        # after a web app / game closes, give the keyboard back to the Comet home screen
+        try:
+            self.win.present()
+            self.view.grab_focus()
+        except Exception as e:
+            log("focus_home", e)
+        return False
 
     KEYS = {"up": ("ArrowUp", 38), "down": ("ArrowDown", 40), "left": ("ArrowLeft", 37), "right": ("ArrowRight", 39),
             "a": ("Enter", 13), "b": ("Escape", 27), "x": (" ", 32), "start": ("Enter", 13)}
 
     def kiosk_input(self, btn):
         win, view = self.kiosk
-        if btn in ("home", "select"):
+        if btn in ("home", "select") or (btn == "b" and self.kiosk_offline):
             win.close()
             return
         if btn in self.KEYS:
@@ -583,11 +635,16 @@ class Console:
     def activate(self, a):
         Gtk, WebKit = self.Gtk, self.WebKit
         win = Gtk.ApplicationWindow(application=a, title="@BRAND@")
+        self.win = win
         win.set_default_size(1920, 1080)
+        self.watch_keys(win, False)
+        # whenever the home window becomes active again, put keyboard focus back in the page
+        win.connect("notify::is-active", lambda w, p: w.is_active() and self.view.grab_focus())
         ucm = WebKit.UserContentManager()
         ucm.register_script_message_handler("vc", None)
         ucm.connect("script-message-received::vc", self.on_message)
         self.view = WebKit.WebView(user_content_manager=ucm)
+        self.view.set_focusable(True)
         self.view.get_settings().set_enable_developer_extras(False)
         self.view.get_settings().set_hardware_acceleration_policy(WebKit.HardwareAccelerationPolicy.ALWAYS
                                                                   if glob.glob("/dev/dri/renderD*") and not os.environ.get("VESPER_CONSOLE_SOFT") else WebKit.HardwareAccelerationPolicy.NEVER)

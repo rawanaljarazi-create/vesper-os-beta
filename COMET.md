@@ -26,3 +26,8 @@ Xbox One is left out because no usable emulator exists.
 - Removed the generated placeholder/demo games. The library only shows games you add.
 - Real cover art (see "Cover art" above). Switch commercial dumps keep their icon encrypted, and Comet never touches keys, so they get a cover from your own art only.
 - Empty library: a clean "Add your games" panel instead of fake tiles.
+
+## Fixes after alpha 2 (branch comet-fix-home, 1.0.0-alpha3-dev)
+- Keyboard Home / Esc / Backspace and controller Home / View / B now always leave the YouTube/Plex offline page: keys are handled by GTK in the capture phase of every Comet window, so they no longer depend on which web view has focus. On a live YouTube/Plex page, Home leaves; Esc/Backspace stay the app's own Back.
+- Home-screen window re-takes keyboard focus whenever it becomes active again (after closing a web app or game).
+- Wired networking: NetworkManager now manages Ethernet (Ubuntu's default left it to netplan, which Comet does not ship), so the live image gets DHCP + DNS on a wired link.
