@@ -28,7 +28,7 @@ var vc = (function () {
   var GRAD = { ps4: "g-ps4", "switch": "g-switch", x360: "g-x360", pc: "g-pc" };
   var GLYPH = { ps4: "PS4", "switch": "NX", x360: "360", pc: "PC", nes: "NES", snes: "SNES", gba: "GBA", gb: "GB", nds: "DS", pce: "PCE" };
   function tile(o) {
-    var t = el("div", "tile" + (o.wide ? " wide" : ""));
+    var t = el("div", "tile" + (o.wide ? " wide" : "") + (o.grad ? " " + o.grad : ""));
     t.innerHTML = '<div class="art ' + o.grad + '">' + ('<div class="ico">' + (ICONS[o.icon] || ICONS.pad) + "</div>") + "</div>" +
       (o.badge ? '<span class="badge">' + esc(o.badge) + "</span>" : "") + '<div class="lbl">' + esc(o.title) + (o.sub ? "<small>" + esc(o.sub) + "</small>" : "") + "</div>";
     t._o = o; return t;
