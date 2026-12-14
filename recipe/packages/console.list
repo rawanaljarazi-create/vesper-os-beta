@@ -1,0 +1,12 @@
+# Comet (TV edition) extras on top of base + gnome
+retroarch
+retroarch-assets
+libretro-core-info
+libretro-nestopia
+libretro-bsnes-mercury-balanced
+libretro-mgba
+libretro-gambatte
+libretro-desmume
+libretro-beetle-pce-fast
+python3-evdev
+gstreamer1.0-plugins-good

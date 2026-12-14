@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=@BRAND@
+Comment=Controller-first TV mode: games, emulators and media
+Exec=/usr/lib/vesper/vesper-console-session
+Type=Application
+DesktopNames=VesperConsole

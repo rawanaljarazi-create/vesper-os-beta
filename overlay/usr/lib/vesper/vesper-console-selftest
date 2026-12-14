@@ -1,0 +1,95 @@
+#!/usr/bin/python3
+"""QEMU self-test for Comet. Prints VCTEST markers on ttyS0 so the host can take
+screenshots, drives the console with a virtual Xbox pad (uinput), and reports the PipeWire
+state. Uses placeholder files only (no real games)."""
+import os, pwd, subprocess, sys, time
+from evdev import UInput, ecodes as e, AbsInfo
+
+def say(*a):
+    print("VCTEST", *a, flush=True)
+
+def sh(cmd, user=None):
+    if user:
+        pw = pwd.getpwnam(user)
+        cmd = ["runuser", "-u", user, "--", "env", "XDG_RUNTIME_DIR=/run/user/%d" % pw.pw_uid] + cmd
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    return (p.stdout + p.stderr).strip()
+
+USER = "vesper"
+for _ in range(600):
+    try:
+        pwd.getpwnam(USER); break
+    except KeyError:
+        time.sleep(1)
+pw = pwd.getpwnam(USER)
+H = pw.pw_dir
+for plat, names in {"nes": ["Sky Racer.nes", "Pocket Quest.nes"], "snes": ["Crystal Valley.sfc"], "gba": ["Robo Rally Advance.gba"],
+                    "switch": ["Island Getaway.nsp"], "x360": ["Turbo Circuit.iso"], "ps4/Neon Drift": ["eboot.bin"]}.items():
+    d = os.path.join(H, "Games", plat)
+    os.makedirs(d, exist_ok=True)
+    for n in names:
+        open(os.path.join(d, n), "wb").write(b"VesperOS self-test placeholder, not a game\n")
+os.makedirs(os.path.join(H, "Music", "Demo"), exist_ok=True)
+for t in ("breeze", "bloom"):
+    subprocess.run(["cp", "/usr/share/vesper-console/music/%s.ogg" % t, os.path.join(H, "Music", "Demo", t.title() + " (VesperOS demo).ogg")])
+subprocess.run(["chown", "-R", "%d:%d" % (pw.pw_uid, pw.pw_gid), os.path.join(H, "Games"), os.path.join(H, "Music")])
+say("FILES ready")
+for i in range(900):
+    if sh(["pgrep", "-x", "cage"]) and sh(["pgrep", "-f", "python3 /usr/bin/vesper-console$"]):
+        break
+    time.sleep(2)
+say("CONSOLE running after", i * 2, "s")
+time.sleep(int(os.environ.get("VCTEST_SETTLE", "30")))
+caps = {e.EV_KEY: [e.BTN_SOUTH, e.BTN_EAST, e.BTN_NORTH, e.BTN_WEST, e.BTN_TL, e.BTN_TR, e.BTN_SELECT, e.BTN_START, e.BTN_MODE],
+        e.EV_ABS: [(e.ABS_X, AbsInfo(0, -32768, 32767, 16, 128, 0)), (e.ABS_Y, AbsInfo(0, -32768, 32767, 16, 128, 0)),
+                   (e.ABS_HAT0X, AbsInfo(0, -1, 1, 0, 0, 0)), (e.ABS_HAT0Y, AbsInfo(0, -1, 1, 0, 0, 0))]}
+pad = UInput(caps, name="Xbox Wireless Controller", vendor=0x045e, product=0x0b13, version=0x0509, bustype=e.BUS_USB)
+say("PAD created")
+time.sleep(8)
+def btn(code, wait=4.0):
+    pad.write(e.EV_KEY, code, 1); pad.syn(); time.sleep(0.08); pad.write(e.EV_KEY, code, 0); pad.syn(); time.sleep(wait)
+def hat(axis, v, wait=3.0):
+    pad.write(e.EV_ABS, axis, v); pad.syn(); time.sleep(0.08); pad.write(e.EV_ABS, axis, 0); pad.syn(); time.sleep(wait)
+A, B, LB, RB, HOME = e.BTN_SOUTH, e.BTN_EAST, e.BTN_TL, e.BTN_TR, e.BTN_MODE
+def audio(tag):
+    say("AUDIO", tag, "|", sh(["wpctl", "status"], USER).replace("\n", " / ")[:1500])
+    out = sh(["pw-dump"], USER)
+    say("AUDIO streams:", [l.strip() for l in out.splitlines() if '"media.name"' in l or '"application.name"' in l][:12])
+    say("AUDIO states:", [l.strip() for l in out.splitlines() if '"state": "running"' in l][:8])
+audio("home")
+hat(e.ABS_HAT0X, 1); hat(e.ABS_HAT0X, 1, 12)
+say("SHOT home")
+time.sleep(25)
+btn(A, 1.2)                    # launch a placeholder game from Jump back in -> launcher screen
+say("SHOT launch")
+time.sleep(14)
+sh(["pkill", "-f", "retroarch"]); time.sleep(6)
+btn(RB, 14); say("SHOT library"); time.sleep(12)
+btn(RB, 14); say("SHOT media"); time.sleep(12)
+btn(RB, 14); say("SHOT stats"); time.sleep(12)
+btn(RB, 12); btn(A, 10); say("SHOT getsheet"); time.sleep(12)
+btn(B, 4); btn(RB, 14); say("SHOT settings"); time.sleep(12)
+hat(e.ABS_HAT0Y, 1); btn(A, 10)   # music volume step
+say("SETTINGS", open(os.path.join(H, ".config/vesper-console/settings.json")).read().replace("\n", " ") if os.path.exists(os.path.join(H, ".config/vesper-console/settings.json")) else "none")
+audio("after-volume")
+say("STATS", sh(["vesper-core", "call", "games", "stats"], USER).replace("\n", " ")[:600])
+say("CORE", sh(["vesper-core", "status"]).replace("\n", " / "))
+btn(LB, 8); btn(LB, 8); btn(LB, 15)  # -> Media
+hat(e.ABS_HAT0Y, -1); btn(A, 5)       # YouTube
+time.sleep(55); say("SHOT youtube"); time.sleep(12)
+btn(HOME, 15)
+hat(e.ABS_HAT0X, 1); btn(A, 10)       # Plex web
+time.sleep(45); say("SHOT plex"); time.sleep(12)
+btn(HOME, 15)
+say("LOG", sh(["tail", "-n", "25", "/run/user/%d/vesper-console.log" % pw.pw_uid]).replace("\n", " / ")[:2500])
+btn(HOME, 6); btn(LB, 10)            # Home, then wrap left to Settings
+for _ in range(8): hat(e.ABS_HAT0Y, 1, 2)
+btn(A, 5)
+say("DESKTOP requested")
+for i in range(120):
+    if sh(["pgrep", "-x", "gnome-shell"]):
+        break
+    time.sleep(3)
+time.sleep(40)
+say("SHOT desktop", "gnome-shell=" + (sh(["pgrep", "-x", "gnome-shell"]) or "no"), sh(["cat", "/var/lib/AccountsService/users/vesper"]).replace("\n", " "))
+say("DONE")

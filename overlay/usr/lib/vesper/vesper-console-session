@@ -1,0 +1,7 @@
+#!/bin/sh
+# Comet session: cage (kiosk Wayland compositor) showing the console fullscreen.
+# Apps and games it launches open on top; closing them returns to the console.
+export XDG_CURRENT_DESKTOP=VesperConsole
+export SDL_VIDEODRIVER=wayland,x11
+export GDK_BACKEND=wayland
+exec /usr/bin/cage -d -s -- /usr/bin/vesper-console

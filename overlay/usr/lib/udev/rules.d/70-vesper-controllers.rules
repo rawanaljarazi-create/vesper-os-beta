@@ -1,0 +1,14 @@
+# Comet: let the seat user use controllers through hidraw (Steam Input, SDL HIDAPI)
+# and uinput (Steam Input virtual pads). Same idea as the steam-devices rules.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+# Sony DualShock 4 / DualSense (USB + Bluetooth)
+KERNEL=="hidraw*", ATTRS{idVendor}=="054c", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*054C:*", TAG+="uaccess"
+# Nintendo Switch Pro / Joy-Con
+KERNEL=="hidraw*", ATTRS{idVendor}=="057e", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*057E:*", TAG+="uaccess"
+# Microsoft Xbox controllers
+KERNEL=="hidraw*", ATTRS{idVendor}=="045e", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*045E:*", TAG+="uaccess"
+# Valve Steam Controller / Steam Deck
+KERNEL=="hidraw*", ATTRS{idVendor}=="28de", TAG+="uaccess"

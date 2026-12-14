@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Console Mode
+Comment=Go back to the @BRAND@ TV interface
+Exec=systemctl start --no-block vesper-mode@console.service
+Icon=input-gaming
+Type=Application
+Categories=Game;System;

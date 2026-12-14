@@ -1,7 +1,7 @@
 """VesperCore services. Each module defines one Service subclass."""
 import importlib
 
-NAMES = ["containers", "settings", "snapshots", "backups", "pairing", "recovery", "setup"]
+NAMES = ["containers", "settings", "snapshots", "backups", "pairing", "recovery", "setup", "games"]
 
 
 def load(name):

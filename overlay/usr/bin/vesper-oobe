@@ -98,7 +98,8 @@ def main():
         view.get_settings().set_enable_developer_extras(False)
         view.load_uri("file://" + os.path.join(SHARE, "index.html"))
         win.set_child(view)
-        win.fullscreen()
+        # present first: fullscreen before the first commit trips a wlroots assertion in cage,
+        # and cage gives the window the whole output anyway
         win.present()
 
     app.connect("activate", activate)
