@@ -24,6 +24,7 @@ sys.path.insert(0, os.environ.get("VESPER_LIB", "/usr/lib/vesper"))
 SHARE = os.environ.get("VESPER_CONSOLE_SHARE", "/usr/share/vesper-console")
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "vesper-console")
 DATA = os.path.expanduser("~/.local/share/vesper-console")
+RA_CFG = os.path.join(SHARE, "retroarch-comet.cfg")
 LOG = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "vesper-console.log")
 DEFAULTS = {"theme": "pop", "music": True, "musicVolume": 0.55, "sfx": True, "sfxVolume": 0.8,
             "track": "lobby", "customTrack": "", "raUser": "", "fullscreenGames": True}
@@ -327,12 +328,19 @@ class Console:
         self.kiosk = None
         self.kiosk_offline = False
         self.running = {}
+        self.ra_pids = set()
         self.cover_tried, self.cover_busy = set(), False
         self.app = Gtk.Application(application_id="org.vesperos.Console")
         self.app.connect("activate", self.activate)
 
     # -- page bridge
     def emit(self, kind, payload):
+        if kind == "button" and self.ra_pids:
+            # RetroArch is on screen: the pad belongs to it, not to the home screen hidden behind it.
+            # Home always brings the user back to Comet Home.
+            if payload == "home":
+                self.GLib.idle_add(lambda: self.stop_retroarch() and False)
+            return
         if kind == "button" and self.kiosk is not None:
             return self.kiosk_input(payload)
         js = "window.vc && window.vc.event(%s, %s)" % (json.dumps(kind), json.dumps(payload))
@@ -489,15 +497,22 @@ class Console:
     # -- launching
     def spawn(self, argv, gid=None, title=""):
         env = dict(os.environ)
+        if argv and os.path.basename(argv[0]) == "retroarch" and os.path.exists(RA_CFG):
+            # Comet's RetroArch settings (Wayland keyboard input, Esc quits) on top of the user's config
+            argv = [argv[0], "--appendconfig", RA_CFG] + list(argv[1:])
         log("launch", argv)
         p = subprocess.Popen(argv, env=env, stdout=open(LOG, "a"), stderr=subprocess.STDOUT, start_new_session=True)
         t0 = time.time()
         self.running[p.pid] = gid
+        if os.path.basename(argv[0]) == "retroarch":
+            self.ra_pids.add(p.pid)
         self.GLib.idle_add(lambda: self.audio.duck(True) and False)
 
         def done(pid, status):
             secs = int(time.time() - t0)
             self.running.pop(pid, None)
+            self.ra_pids.discard(pid)
+            self.GLib.idle_add(self.focus_home)
             if gid:
                 try:
                     core("record_play", id=gid, seconds=secs, title=title)
@@ -508,6 +523,25 @@ class Console:
             self.emit("exited", {"id": gid, "seconds": secs, "code": status})
         self.GLib.child_watch_add(self.GLib.PRIORITY_DEFAULT, p.pid, done)
         return {"pid": p.pid}
+
+    def stop_retroarch(self):
+        # Home on the pad: close RetroArch (it saves and exits on SIGTERM), then make sure it is gone
+        import signal
+        for pid in list(self.ra_pids):
+            try:
+                os.killpg(pid, signal.SIGTERM)
+            except OSError:
+                self.ra_pids.discard(pid)
+
+        def force():
+            for pid in list(self.ra_pids):
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            return False
+        self.GLib.timeout_add_seconds(5, force)
+        return False
 
     APPS = {"steam": ["flatpak", "run", "com.valvesoftware.Steam", "-gamepadui"],
             "heroic": ["flatpak", "run", "com.heroicgameslauncher.hgl"],
