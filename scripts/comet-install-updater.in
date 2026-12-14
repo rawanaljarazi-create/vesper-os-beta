@@ -23,7 +23,8 @@ die() { printf 'comet-install-updater: %s\n' "$*" >&2; exit 1; }
 say() { printf '==> %s\n' "$*"; }
 [ "$(id -u)" -eq 0 ] || die "run it with sudo: curl -fsSL <url> | sudo bash"
 ROOT=${COMET_BOOTSTRAP_ROOT:-}
-if grep -qw 'boot=casper' /proc/cmdline 2>/dev/null || [ -d "$ROOT/cdrom/casper" ] || [ -d "$ROOT/run/live/medium" ]; then
+# COMET_BOOTSTRAP_ROOT=/mnt fixes an installed Comet mounted at /mnt from the live USB (e.g. when it has no account yet)
+if { [ -z "$ROOT" ] && grep -qw 'boot=casper' /proc/cmdline 2>/dev/null; } || [ -d "$ROOT/cdrom/casper" ] || [ -d "$ROOT/run/live/medium" ]; then
 	die "this is the Comet live USB. The updater is for an installed Comet; the USB itself is never updated. Install Comet first (sudo comet-install), or boot the newer USB."
 fi
 [ -f "$ROOT/etc/comet-release" ] || die "this is not a Comet system (no /etc/comet-release)"
