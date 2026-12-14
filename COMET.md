@@ -1,9 +1,9 @@
-# Comet 1.0.0-alpha3 (built on VesperOS NEXT)
+# Comet 1.0.0-alpha4 (built on VesperOS NEXT)
 
 Comet is the living-room / TV game console edition of VesperOS NEXT. It boots into a fullscreen,
 controller-first console UI and keeps the GNOME desktop one switch away ("Desktop mode").
 
-Build: `sudo recipe/build-console-iso.sh WORKDIR` → `WORKDIR/release/comet-1.0.0-alpha3-x86_64.iso` (label `COMET`).
+Build: `sudo recipe/build-console-iso.sh WORKDIR` → `WORKDIR/release/comet-1.0.0-alpha4-x86_64.iso` (label `COMET`).
 Branding is one set of variables at the top of the script: `BRAND`, `VERSION`, `LABEL`, `SLUG`.
 
 | Piece | Where |
@@ -26,6 +26,9 @@ Xbox One is left out because no usable emulator exists.
 - Removed the generated placeholder/demo games. The library only shows games you add.
 - Real cover art (see "Cover art" above). Switch commercial dumps keep their icon encrypted, and Comet never touches keys, so they get a cover from your own art only.
 - Empty library: a clean "Add your games" panel instead of fake tiles.
+
+## Changes in 1.0.0-alpha4
+- Selected home-screen tiles no longer turn solid white: each tile now carries its own colour gradient, and the pulsing brightness ("shine") animation, `backdrop-filter` and `will-change` were removed from the selected tile. The scale-up, selection ring and transitions are unchanged.
 
 ## Changes in 1.0.0-alpha3
 - Keyboard Home / Esc / Backspace and controller Home / View / B now always leave the YouTube/Plex offline page: keys are handled by GTK in the capture phase of every Comet window, so they no longer depend on which web view has focus. On a live YouTube/Plex page, Home leaves; Esc/Backspace stay the app's own Back.
