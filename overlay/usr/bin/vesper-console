@@ -20,6 +20,7 @@ import fcntl
 import glob
 
 sys.path.insert(0, "/usr/lib/vespercore")
+sys.path.insert(0, os.environ.get("VESPER_LIB", "/usr/lib/vesper"))
 SHARE = os.environ.get("VESPER_CONSOLE_SHARE", "/usr/share/vesper-console")
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "vesper-console")
 DATA = os.path.expanduser("~/.local/share/vesper-console")
@@ -39,6 +40,11 @@ def GLib_markup(t):
 
 TV_UA = ("Mozilla/5.0 (Linux; Tizen 2.3) AppleWebKit/538.1 (KHTML, like Gecko)"
          "Version/2.3 TV Safari/538.1")
+
+
+def urllib_quote(p):
+    from urllib.parse import quote
+    return quote(p)
 
 
 def log(*a):
@@ -320,6 +326,7 @@ class Console:
         self.player = Player(self.audio)
         self.kiosk = None
         self.running = {}
+        self.cover_tried, self.cover_busy = set(), False
         self.app = Gtk.Application(application_id="org.vesperos.Console")
         self.app.connect("activate", self.activate)
 
@@ -364,7 +371,7 @@ class Console:
                 self.retroachievements(a.get("raUser", ""), a.get("raPassword", ""))
             return self.s
         if op == "library":
-            return core("library")
+            return self.library()
         if op == "emulators":
             return core("emulators")
         if op == "stats":
@@ -394,6 +401,40 @@ class Console:
         if op == "audio_state":
             return self.audio.state()
         raise RuntimeError("unknown op " + op)
+
+    # -- cover art (comet_covers): local art now, the rest is fetched in the background
+    def library(self):
+        import comet_covers as covers
+        lib = core("library")
+        todo = []
+        for g in lib:
+            p = covers.quick(g)
+            if p:
+                g["cover"] = "file://" + urllib_quote(p)
+            else:
+                todo.append(dict(g))
+            g.pop("path", None)
+        fresh = [g for g in todo if g["id"] not in self.cover_tried]
+        if fresh and not self.cover_busy:
+            self.cover_busy = True
+            threading.Thread(target=self.fetch_covers, args=(fresh,), daemon=True).start()
+        return lib
+
+    def fetch_covers(self, games):
+        import comet_covers as covers
+        try:
+            for g in games:
+                self.cover_tried.add(g["id"])
+                try:
+                    p = covers.resolve(g)
+                except Exception as e:  # offline, rate limit, odd file: show the title card, try again next start
+                    log("cover", g.get("stem"), repr(e)[:120])
+                    continue
+                if p:
+                    url = "file://" + urllib_quote(p)
+                    self.GLib.idle_add(lambda i=g["id"], u=url: self.emit("cover", {"id": i, "url": u}) and False)
+        finally:
+            self.cover_busy = False
 
     # -- RetroAchievements: RetroArch signs in with the user's own account
     def retroachievements(self, user, password):

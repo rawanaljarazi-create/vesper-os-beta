@@ -18,34 +18,68 @@ var vc = (function () {
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function hrs(s) { s = s || 0; if (s < 60) return s + "s"; if (s < 3600) return Math.round(s / 60) + " min"; return (s / 3600).toFixed(1) + " h"; }
   function toast(t) { var e = document.getElementById("toast"); e.textContent = t; e.className = ""; clearTimeout(toast.t); toast.t = setTimeout(function () { e.className = "hidden"; }, 3200); }
+  var ICONS = {
+    pad: '<svg viewBox="0 0 48 48"><path d="M14 16h20a8 8 0 0 1 7.7 6l2 8a5 5 0 0 1-8.6 4.4L32 31H16l-3.1 3.4A5 5 0 0 1 4.3 30l2-8A8 8 0 0 1 14 16z" fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><path d="M15 21v6M12 24h6" stroke="#fff" stroke-width="3" stroke-linecap="round"/><circle cx="31" cy="22" r="2" fill="#fff"/><circle cx="36" cy="26" r="2" fill="#fff"/></svg>',
+    play: '<svg viewBox="0 0 48 48"><rect x="5" y="10" width="38" height="28" rx="9" fill="none" stroke="#fff" stroke-width="3"/><path d="M20 17l11 7-11 7z" fill="#fff"/></svg>',
+    note: '<svg viewBox="0 0 48 48"><path d="M19 34V13l19-4v21" fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/><circle cx="14" cy="34" r="5" fill="#fff"/><circle cx="33" cy="30" r="5" fill="#fff"/></svg>',
+    chev: '<svg viewBox="0 0 48 48"><path d="M16 8h9l11 16-11 16h-9l11-16z" fill="#fff"/></svg>',
+    none: '<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="16" fill="none" stroke="#fff" stroke-width="3"/><path d="M13 35L35 13" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg>'
+  };
   var GRAD = { ps4: "g-ps4", "switch": "g-switch", x360: "g-x360", pc: "g-pc" };
   var GLYPH = { ps4: "PS4", "switch": "NX", x360: "360", pc: "PC", nes: "NES", snes: "SNES", gba: "GBA", gb: "GB", nds: "DS", pce: "PCE" };
   function tile(o) {
     var t = el("div", "tile" + (o.wide ? " wide" : ""));
-    t.innerHTML = '<div class="art ' + o.grad + '">' + (o.art ? '<img src="' + o.art + '" style="width:100%;height:100%;object-fit:cover">' : '<div class="ico">' + esc(o.glyph || "") + "</div>") + "</div>" +
+    t.innerHTML = '<div class="art ' + o.grad + '">' + ('<div class="ico">' + (ICONS[o.icon] || ICONS.pad) + "</div>") + "</div>" +
       (o.badge ? '<span class="badge">' + esc(o.badge) + "</span>" : "") + '<div class="lbl">' + esc(o.title) + (o.sub ? "<small>" + esc(o.sub) + "</small>" : "") + "</div>";
     t._o = o; return t;
   }
   function item(label, value, act, extra) { var i = el("div", "item", "<span>" + esc(label) + "</span>" + (extra || "") + '<span class="v">' + (value == null ? "" : value) + "</span>"); i._o = { title: label, act: act }; return i; }
+  function hash(str) { var h = 7; for (var i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0; return h; }
+  function cardHTML(g) {
+    var t = g.title, n = t.length, fs = n <= 10 ? 3.5 : n <= 20 ? 2.9 : n <= 34 ? 2.4 : 2;
+    return '<div class="card c' + (hash(g.title + g.platform) % 8) + '"><i class="orb"></i><i class="band"></i><span class="sys">' + esc(g.platformLabel) +
+      '</span><b class="ttl" style="font-size:' + fs + 'vh">' + esc(t) + "</b></div>";
+  }
+  function coverHTML(g) { return g.cover ? '<img class="cov" alt="" src="' + esc(g.cover) + '">' : cardHTML(g); }
   function gameTile(g) {
-    return tile({ title: g.title, sub: g.platformLabel + (g.seconds ? " · " + hrs(g.seconds) : ""), grad: GRAD[g.platform] || "g-retro", glyph: GLYPH[g.platform] || "?",
-      desc: g.platformLabel + (g.seconds ? " · played " + hrs(g.seconds) : " · not played yet"), act: function () { launchGame(g); } });
+    var t = el("div", "tile game", coverHTML(g)); t.dataset.gid = g.id;
+    hookCover(t, g);
+    t._o = { title: g.title, desc: g.platformLabel + (g.seconds ? " · played " + hrs(g.seconds) : " · not played yet"), act: function () { launchGame(g); } };
+    return t;
+  }
+  function hookCover(t, g) {
+    var im = t.querySelector("img.cov");
+    if (!im) return;
+    im.onerror = function () { g.cover = null; t.innerHTML = cardHTML(g); };
+    im.onload = function () {   // square or landscape art (PS4 icons, Steam headers): fit whole, over a blurred copy of itself
+      if (im.naturalWidth / im.naturalHeight > 0.85 && !t.querySelector(".covbg")) {
+        var bg = document.createElement("img"); bg.className = "covbg"; bg.alt = ""; bg.src = im.src; t.insertBefore(bg, im); t.classList.add("fit");
+      }
+    };
+    if (im.complete && im.naturalWidth) im.onload();
+  }
+  function setCover(id, url) {
+    lib.forEach(function (g) { if (g.id === id) g.cover = url; });
+    Array.prototype.forEach.call(document.querySelectorAll('.tile[data-gid="' + id + '"]'), function (t) {
+      var g = lib.filter(function (x) { return x.id === id; })[0]; if (!g) return;
+      t.innerHTML = coverHTML(g); hookCover(t, g);
+    });
   }
   var APPS = {
-    steam: { title: "Steam", sub: "Big Picture + Proton", grad: "g-pc", glyph: "S", emu: "steam" },
-    heroic: { title: "Heroic", sub: "Epic · GOG · Amazon", grad: "g-pc", glyph: "H", emu: "heroic" },
-    lutris: { title: "Lutris", sub: "Wine games", grad: "g-pc", glyph: "L", emu: "lutris" },
-    shadps4: { title: "shadPS4", sub: "PlayStation 4", grad: "g-ps4", glyph: "PS4", emu: "shadps4" },
-    ryubing: { title: "Ryubing", sub: "Nintendo Switch", grad: "g-switch", glyph: "NX", emu: "ryubing" },
-    xenia: { title: "Xenia Canary", sub: "Xbox 360 · experimental", grad: "g-x360", glyph: "360", emu: "xenia" },
-    retroarch: { title: "RetroArch", sub: "Retro consoles", grad: "g-retro", glyph: "RA", emu: "retroarch" },
-    youtube: { title: "YouTube", sub: "TV interface", grad: "g-yt", glyph: "▶", media: "youtube" },
-    plex: { title: "Plex", sub: "Movies & shows", grad: "g-plex", glyph: "P", media: "plex" },
-    music: { title: "Music", sub: "Your ~/Music", grad: "g-music", glyph: "♪", go: 2 }
+    steam: { title: "Steam", sub: "Big Picture + Proton", grad: "g-pc", icon: "pad", emu: "steam" },
+    heroic: { title: "Heroic", sub: "Epic · GOG · Amazon", grad: "g-pc", icon: "pad", emu: "heroic" },
+    lutris: { title: "Lutris", sub: "Wine games", grad: "g-pc", icon: "pad", emu: "lutris" },
+    shadps4: { title: "shadPS4", sub: "PlayStation 4", grad: "g-ps4", icon: "pad", emu: "shadps4" },
+    ryubing: { title: "Ryubing", sub: "Nintendo Switch", grad: "g-switch", icon: "pad", emu: "ryubing" },
+    xenia: { title: "Xenia Canary", sub: "Xbox 360 · experimental", grad: "g-x360", icon: "pad", emu: "xenia" },
+    retroarch: { title: "RetroArch", sub: "Retro consoles", grad: "g-retro", icon: "pad", emu: "retroarch" },
+    youtube: { title: "YouTube", sub: "TV interface", grad: "g-yt", icon: "play", media: "youtube" },
+    plex: { title: "Plex", sub: "Movies & shows", grad: "g-plex", icon: "chev", media: "plex" },
+    music: { title: "Music", sub: "Your ~/Music", grad: "g-music", icon: "note", go: 2 }
   };
   function appTile(k, wide) {
     var a = APPS[k], e = a.emu ? emus[a.emu] : null;
-    var o = { title: a.title, sub: a.sub, grad: a.grad, glyph: a.glyph, wide: wide, badge: e && !e.installed ? "Get" : null,
+    var o = { title: a.title, sub: a.sub, grad: a.grad, icon: a.icon, wide: wide, badge: e && !e.installed ? "Get" : null,
       desc: e ? (e["for"] + " · " + e.state) : a.sub, act: function () { openApp(k); } };
     return tile(o);
   }
@@ -121,9 +155,8 @@ var vc = (function () {
     if (n === 0) {
       var recent = lib.slice().sort(function (a, b) { return (b.lastPlayed || 0) - (a.lastPlayed || 0); }).slice(0, 5);
       pg.innerHTML = hero("Welcome back" + (S.user ? ", " + S.user : ""), "Pick up a game or open an app.");
-      pg.appendChild(el("h2", null, recent.length ? "Jump back in" : "Your games"));
-      if (recent.length) row(pg, recent.map(gameTile));
-      else { var e0 = tile({ title: "Add games", sub: "Put dumps in ~/Games/<system>", grad: "g-sys", glyph: "+", desc: "Folders: ps4, switch, x360, nes, snes, gba, gb, nds, pce. Steam games appear on their own.", act: function () { goTab(1); } }); row(pg, [e0]); }
+      if (recent.length) { pg.appendChild(el("h2", null, recent[0].lastPlayed ? "Jump back in" : "Your games")); row(pg, recent.map(gameTile)); }
+      else pg.appendChild(el("div", "addgames", "<b>Add your games</b><span>Copy your own dumps to <i>~/Games/&lt;system&gt;</i>: ps4, switch, x360, nes, snes, gba, gb, nds, pce. Steam games appear on their own. Cover art is found automatically.</span>"));
       pg.appendChild(el("h2", null, "Apps"));
       row(pg, ["steam", "youtube", "plex", "music", "retroarch", "shadps4", "ryubing", "xenia"].map(function (k) { return appTile(k); }));
     } else if (n === 1) {
@@ -131,10 +164,10 @@ var vc = (function () {
       var groups = {};
       lib.forEach(function (g) { (groups[g.platformLabel] = groups[g.platformLabel] || []).push(g); });
       var names = Object.keys(groups);
-      if (!names.length) pg.appendChild(el("p", "empty", "No games yet. Copy your own dumps to <b>~/Games/ps4</b>, <b>switch</b>, <b>x360</b>, <b>nes</b>, <b>snes</b>, <b>gba</b>, <b>gb</b>, <b>nds</b> or <b>pce</b>. Installed Steam games show up here too."));
+      if (!names.length) pg.appendChild(el("div", "addgames", "<b>No games yet</b><span>Copy your own dumps to <i>~/Games/&lt;system&gt;</i> (ps4, switch, x360, nes, snes, gba, gb, nds, pce). Installed Steam games show up here too. To use your own cover, put <i>cover.png</i> next to a game, or <i>Game Name.png</i> beside the file.</span>"));
       if (names.length) pg.appendChild(el("h2", null, "All games · " + names.length + " systems"));
       var all = lib.slice().sort(function (x, y) { return (y.lastPlayed || 0) - (x.lastPlayed || 0) || x.title.localeCompare(y.title); });
-      for (var gi = 0; gi < all.length; gi += 6) row(pg, all.slice(gi, gi + 6).map(function (g) { var t = gameTile(g); t.insertAdjacentHTML("beforeend", '<span class="badge">' + esc(GLYPH[g.platform] || g.platform) + "</span>"); return t; }));
+      for (var gi = 0; gi < all.length; gi += 7) row(pg, all.slice(gi, gi + 7).map(gameTile));
     } else if (n === 2) {
       pg.innerHTML = hero("Media", "YouTube and Plex in their TV interfaces, and your own music.");
       row(pg, [appTile("youtube", true), appTile("plex", true)]);
@@ -159,7 +192,7 @@ var vc = (function () {
     } else if (n === 4) {
       pg.innerHTML = hero("Get Apps", "Open-source emulators and PC launchers, installed on demand from their official sources.");
       row(pg, ["shadps4", "ryubing", "xenia", "retroarch"].map(function (k) { return appTile(k); }));
-      row(pg, ["steam", "heroic", "lutris"].map(function (k) { return appTile(k); }).concat([tile({ title: "Xbox One", sub: "No working emulator exists", grad: "g-sys", glyph: "—", desc: "There is no usable Xbox One emulator yet, so @BRAND@ does not offer one.", act: function () { toast("No usable Xbox One emulator exists yet."); } })]));
+      row(pg, ["steam", "heroic", "lutris"].map(function (k) { return appTile(k); }).concat([tile({ title: "Xbox One", sub: "No working emulator exists", grad: "g-sys", icon: "none", desc: "There is no usable Xbox One emulator yet, so @BRAND@ does not offer one.", act: function () { toast("No usable Xbox One emulator exists yet."); } })]));
     } else if (n === 5) {
       var s = S.settings;
       pg.innerHTML = hero("Settings", "Sound, themes, controllers and modes.");
@@ -207,7 +240,7 @@ var vc = (function () {
         var pgEl = rowEl.closest(".page");
         if (pgEl) { var top = rowEl.offsetTop, h = pgEl.clientHeight; pgEl.scrollTo({ top: top + rowEl.offsetHeight > h ? top - h * 0.3 : 0, behavior: "smooth" }); }
         var ht = document.getElementById("ht"), hd = document.getElementById("hd");
-        if (ht && cur._o && cur._o.desc && tab !== 1) { ht.textContent = cur._o.title; hd.textContent = cur._o.desc; }
+        if (ht && cur._o && cur._o.desc) { ht.textContent = cur._o.title; hd.textContent = cur._o.desc; }
       }
     }
   }
@@ -248,6 +281,7 @@ var vc = (function () {
       else { S.pads = ""; c.textContent = "No controller"; c.className = "chip"; toast("Controller disconnected"); }
     }
     if (kind === "install") { var ip = document.getElementById("instprog"); if (ip) ip.textContent = p.text; if (p.done) { sfx(p.ok ? "notify" : "back"); toast(p.ok ? "Installed" : p.text); refreshEmus(); } }
+    if (kind === "cover") return setCover(p.id, p.url);
     if (kind === "exited") { refreshFor(tab); if (p.id) toast("Played " + hrs(p.seconds)); }
   }
   document.addEventListener("keydown", function (e) {

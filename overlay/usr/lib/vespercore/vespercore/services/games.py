@@ -88,7 +88,8 @@ def scan_home(home):
                 else:
                     title = pretty(f)
                 p = os.path.join(dirpath, f)
-                out.append({"id": gid(p), "title": title, "platform": plat, "platformLabel": label,
+                stem = os.path.basename(dirpath) if plat in ("ps4", "x360") and low in ("eboot.bin", "default.xex") else re.sub(r"\.[A-Za-z0-9]+$", "", f)
+                out.append({"id": gid(p), "title": title, "stem": stem, "platform": plat, "platformLabel": label,
                             "launcher": launcher, "path": p})
     steam = os.path.join(home, ".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps")
     if os.path.isdir(steam):

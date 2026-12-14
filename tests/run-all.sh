@@ -13,7 +13,7 @@ for f in overlay/usr/bin/vesper-update overlay/usr/lib/vesper/vesper-next-firstb
 	t "dash -n $f" dash -n "$f"
 done
 t py_compile python3 -m py_compile overlay/usr/bin/vesper-core overlay/usr/bin/vesper-oobe overlay/usr/lib/vespercore/vespercore-bus \
-	overlay/usr/lib/vespercore/vespercore-service overlay/usr/lib/vespercore/vespercore/*.py overlay/usr/lib/vespercore/vespercore/services/*.py overlay/usr/bin/vesper-console overlay/usr/lib/vesper/vesper-console-selftest \
+	overlay/usr/lib/vespercore/vespercore-service overlay/usr/lib/vespercore/vespercore/*.py overlay/usr/lib/vespercore/vespercore/services/*.py overlay/usr/bin/vesper-console tests/qemu/vesper-console-selftest overlay/usr/lib/vesper/comet_covers.py tests/qemu/make-fixtures.py \
 	scripts/*.py tests/*.py
 t "oobe.js" node --check overlay/usr/share/vesper-oobe/oobe.js
 t "console app.js" node --check overlay/usr/share/vesper-console/app.js
@@ -32,7 +32,7 @@ for s in bus settings snapshots backups pairing recovery; do
 done
 rm -rf "$U"
 echo "== VesperCore"; t vespercore python3 tests/test_vespercore.py
-echo "== games (Comet)"; t games python3 tests/test_games.py
+echo "== games + covers (Comet)"; t games python3 tests/test_games.py; t covers python3 tests/test_covers.py
 echo "== vesper-update guard"; t update-guard sh tests/test-update-guard.sh
 echo "== migration (prepare -> keep-home -> firstboot)"; t migration bash tests/test-migration.sh
 echo "== assets"; t assets python3 tests/test_assets.py

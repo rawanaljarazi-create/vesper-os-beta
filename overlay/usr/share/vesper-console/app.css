@@ -100,3 +100,24 @@ footer{background:var(--glass);backdrop-filter:blur(16px);padding:1.4vh 4vw}
 .page{overflow-y:auto;scrollbar-width:none}.page::-webkit-scrollbar{display:none}
 .toggle,.bar{display:inline-block;vertical-align:middle;flex:none}.item .v{display:flex;align-items:center;gap:.8vw}.hero .d{margin-bottom:.4vh}
 .list{margin-top:2.2vh}.stats{margin-top:2.2vh}.hero{margin-bottom:.6vh}
+
+/* game covers: portrait art, or a clean title card when there is none */
+.tile.game{width:16vh;height:24vh;max-width:none;max-height:none;border-radius:1.8vh;background:#fff}
+.tile.game .cov{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;animation:covin .5s ease both}
+@keyframes covin{from{opacity:0}to{opacity:1}}
+.card{position:absolute;inset:0;overflow:hidden;color:#fff;display:flex;flex-direction:column;justify-content:flex-end;padding:1.8vh 1.4vh;background:linear-gradient(155deg,var(--ca),var(--cb))}
+.card:after{content:"";position:absolute;inset:.7vh;border-radius:1.2vh;border:.15vh solid rgba(255,255,255,.28);pointer-events:none}
+.card .orb{position:absolute;right:-6vh;top:-5vh;width:17vh;height:17vh;border-radius:50%;background:radial-gradient(circle at 35% 35%,rgba(255,255,255,.42),rgba(255,255,255,0) 70%)}
+.card .band{position:absolute;left:-4vh;bottom:5vh;width:30vh;height:5vh;background:rgba(255,255,255,.10);transform:rotate(-24deg)}
+.card .sys{position:absolute;left:1.8vh;top:1.8vh;right:1.4vh;font-size:1.25vh;font-weight:700;letter-spacing:.14em;text-transform:uppercase;opacity:.82}
+.card .ttl{position:relative;font-weight:800;line-height:1.08;letter-spacing:-.01em;text-shadow:0 .2vh .8vh rgba(0,0,0,.18);overflow-wrap:anywhere}
+.card .ttl:before{content:"";display:block;width:3.4vh;height:.5vh;border-radius:99px;background:rgba(255,255,255,.85);margin-bottom:1.1vh}
+.c0{--ca:#5b5bf0;--cb:#27c4b0}.c1{--ca:#ff6b6b;--cb:#ffa63d}.c2{--ca:#8b5cf6;--cb:#ec4899}.c3{--ca:#2f7bff;--cb:#22c7e8}
+.c4{--ca:#10a37f;--cb:#8bd346}.c5{--ca:#e0457b;--cb:#ff8a3d}.c6{--ca:#0f9fb5;--cb:#3b6df0}.c7{--ca:#6d4bd8;--cb:#3aa0ff}
+.tile.game.focus{transform:scale(1.1) translateY(-.6vh)}
+.addgames{max-width:62vw;padding:3vh 2.4vw;border-radius:2.4vh;background:var(--glass);backdrop-filter:blur(14px);margin:1vh 0 1vh}
+.addgames b{display:block;font-size:3.4vh;font-weight:800;margin-bottom:1vh}.addgames span{font-size:2vh;line-height:1.5;color:var(--sub)}.addgames i{font-style:normal;font-weight:700;color:var(--ink)}
+.ico svg{width:5.2vh;height:5.2vh}
+
+.tile.game .covbg{position:absolute;inset:-10%;width:120%;height:120%;object-fit:cover;filter:blur(2.4vh) saturate(1.25);transform:scale(1.1)}
+.tile.game.fit .cov{object-fit:contain;filter:drop-shadow(0 .6vh 1.2vh rgba(0,0,0,.28))}

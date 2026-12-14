@@ -14,10 +14,11 @@ REPO=$(dirname "$HERE")
 WORK=${1:?usage: $0 WORKDIR OUT.iso}
 COMP=${VESPER_SQUASH_COMP:-zstd}
 BRAND=${BRAND:-Comet}
-VERSION=${VERSION:-1.0.0-alpha1}
+VERSION=${VERSION:-1.0.0-alpha2}
 LABEL=${LABEL:-COMET}
 SLUG=${SLUG:-comet}
-ISO=${2:-$WORK/release/$SLUG-$VERSION-x86_64.iso}
+TESTSFX=""; [ "${COMET_TEST:-0}" = 1 ] && TESTSFX="-test"
+ISO=${2:-$WORK/release/$SLUG-$VERSION$TESTSFX-x86_64.iso}
 VPRETTY=$(echo "$VERSION" | sed "s/-alpha/ Alpha /; s/-beta/ Beta /")
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 step() { printf '==> %s\n' "$*"; }
@@ -44,7 +45,7 @@ sed -i "s/^export USERFULLNAME=.*/export USERFULLNAME=\"$BRAND Player\"/; s/^exp
 chroot "$ROOT" /bin/sh -exc '
 chmod 0755 /usr/bin/vesper-* /usr/sbin/vesper-* /usr/lib/vespercore/vespercore-* /usr/lib/vesper/vesper-*
 systemd-tmpfiles --create >/dev/null 2>&1 || true
-systemctl enable vespercore-games.service vesper-console-selftest.service
+systemctl enable vespercore-games.service
 udevadm hwdb --update >/dev/null 2>&1 || true
 printf "[Daemon]\nTheme=comet\nShowDelay=0\n" > /etc/plymouth/plymouthd.conf
 update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth /usr/share/plymouth/themes/comet/comet.plymouth 400
@@ -52,6 +53,18 @@ update-alternatives --set default.plymouth /usr/share/plymouth/themes/comet/come
 update-initramfs -u -k all
 apt-get clean
 '
+# The QEMU self-test (drives the UI with a virtual pad, creates empty test games) is only in COMET_TEST=1 builds.
+sed -i "/# comet-test hosts/d" "$ROOT"/etc/hosts
+rm -rf "$ROOT"/usr/lib/vesper/vesper-console-selftest "$ROOT"/usr/lib/systemd/system/vesper-console-selftest.service \
+	"$ROOT"/etc/systemd/system/graphical.target.wants/vesper-console-selftest.service "$ROOT"/usr/share/comet-test
+if [ "${COMET_TEST:-0}" = 1 ]; then
+	step "TEST BUILD: adding the QEMU self-test (not for release)"
+	install -m 0755 "$REPO/tests/qemu/vesper-console-selftest" "$ROOT"/usr/lib/vesper/
+	install -m 0644 "$REPO/tests/qemu/vesper-console-selftest.service" "$ROOT"/usr/lib/systemd/system/
+	ln -sf /usr/lib/systemd/system/vesper-console-selftest.service "$ROOT"/etc/systemd/system/graphical.target.wants/vesper-console-selftest.service
+	mkdir -p "$ROOT"/usr/share/comet-test && cp "$REPO"/tests/qemu/fixtures/* "$ROOT"/usr/share/comet-test/
+	[ -d "${COMET_TEST_SEED:-/nonexistent}" ] && mkdir -p "$ROOT"/usr/share/comet-test/seed && cp "${COMET_TEST_SEED}"/* "$ROOT"/usr/share/comet-test/seed/
+fi
 step "branding: $BRAND $VERSION"
 for f in "$ROOT"/usr/share/vesper-console/index.html "$ROOT"/usr/share/vesper-console/app.js "$ROOT"/usr/bin/vesper-console \
 	"$ROOT"/usr/share/wayland-sessions/vesper-console.desktop "$ROOT"/usr/share/applications/vesper-console-mode.desktop; do

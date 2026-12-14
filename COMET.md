@@ -1,9 +1,9 @@
-# Comet 1.0.0-alpha1 (built on VesperOS NEXT)
+# Comet 1.0.0-alpha2 (built on VesperOS NEXT)
 
 Comet is the living-room / TV game console edition of VesperOS NEXT. It boots into a fullscreen,
 controller-first console UI and keeps the GNOME desktop one switch away ("Desktop mode").
 
-Build: `sudo recipe/build-console-iso.sh WORKDIR` → `WORKDIR/release/comet-1.0.0-alpha1-x86_64.iso` (label `COMET`).
+Build: `sudo recipe/build-console-iso.sh WORKDIR` → `WORKDIR/release/comet-1.0.0-alpha2-x86_64.iso` (label `COMET`).
 Branding is one set of variables at the top of the script: `BRAND`, `VERSION`, `LABEL`, `SLUG`.
 
 | Piece | Where |
@@ -16,7 +16,13 @@ Branding is one set of variables at the top of the script: `BRAND`, `VERSION`, `
 | Emulators | RetroArch + cores preinstalled; shadPS4, Ryubing, Steam, Heroic, Lutris, Plex HTPC from Flathub on demand; Xenia Canary Linux build from the official GitHub releases on demand |
 | Media | YouTube TV web UI and Plex web in kiosk windows (controller mapped to keys; Home/View returns), local music player |
 | Modes | `vesper-mode@desktop|console.service` (polkit: active local user only) |
-| Self-test | `vesper.test=1` on the kernel command line drives the UI with a virtual Xbox pad and prints `VCTEST` lines on ttyS0 |
+| Cover art | usr/lib/vesper/comet_covers.py, run by the console process (the sandboxed games service has no network). Order: your own art next to the game (cover.png/jpg, <game name>.png/jpg, covers/<game name>.png), art embedded in the dump (PS4 sce_sys/icon0.png, Switch homebrew .nro icon, STFS thumbnail, image inside an NSP), the local cache ~/.cache/comet/covers, then online with no API key: Steam library art (library_600x900) for Steam games, libretro-thumbnails (Named_Boxarts, then Named_Titles, then Named_Snaps) for retro systems. Games without art get a clean title card. No art is bundled |
+| Self-test | Only in COMET_TEST=1 builds: vesper.test=1 on the kernel command line drives the UI with a virtual Xbox pad, creates empty test games named like real dumps, and prints VCTEST lines on ttyS0. Release images contain no self-test and no test games |
 
 Legal: Comet never bundles or downloads console firmware, BIOS files, keys or games. Users bring their own dumps.
 Xbox One is left out because no usable emulator exists.
+
+## Changes in 1.0.0-alpha2
+- Removed the generated placeholder/demo games. The library only shows games you add.
+- Real cover art (see "Cover art" above). Switch commercial dumps keep their icon encrypted, and Comet never touches keys, so they get a cover from your own art only.
+- Empty library: a clean "Add your games" panel instead of fake tiles.
