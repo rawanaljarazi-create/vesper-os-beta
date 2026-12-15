@@ -42,7 +42,8 @@ assert r["autologin"] == "hashem", r
 PY
 grep -q '^AutomaticLogin=hashem' "$T/r/etc/gdm3/custom.conf" && grep -q '^AutomaticLoginEnable=true' "$T/r/etc/gdm3/custom.conf" || fail "no autologin after setup"
 [ ! -e "$T/r/var/lib/vesper/oobe-pending" ] || fail "oobe-pending stayed after finish"
-ok "setup.finish: autologin=hashem into the console, oobe-pending removed"
+grep -q "^Session=vesper-console" "$T/r/var/lib/AccountsService/users/hashem" || fail "no console session saved for the new account"
+ok "setup.finish: autologin=hashem, saved session = console, oobe-pending removed"
 
 # 4. the root-side wrapper: disk list, never the USB, dry-run request
 cat > "$T/disks.json" <<'J'

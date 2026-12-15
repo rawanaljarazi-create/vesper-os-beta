@@ -45,7 +45,7 @@ sed -i "s/^export USERFULLNAME=.*/export USERFULLNAME=\"$BRAND Player\"/; s/^exp
 chroot "$ROOT" /bin/sh -exc '
 chmod 0755 /usr/bin/vesper-* /usr/sbin/vesper-* /usr/lib/vespercore/vespercore-* /usr/lib/vesper/vesper-*
 systemd-tmpfiles --create >/dev/null 2>&1 || true
-systemctl enable vespercore-games.service
+systemctl enable vespercore-games.service vesper-session-activate.service
 udevadm hwdb --update >/dev/null 2>&1 || true
 printf "[Daemon]\nTheme=comet\nShowDelay=0\n" > /etc/plymouth/plymouthd.conf
 update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth /usr/share/plymouth/themes/comet/comet.plymouth 400
@@ -72,6 +72,14 @@ for f in "$ROOT"/usr/share/vesper-console/index.html "$ROOT"/usr/share/vesper-co
 done
 sed -i "s/Welcome to VesperOS/Welcome to $BRAND/g; s/Start using VesperOS/Start using $BRAND/; s/VesperOS NEXT is set up/$BRAND is set up/" \
 	"$ROOT"/usr/share/vesper-oobe/index.html "$ROOT"/usr/bin/vesper-oobe
+# first-boot setup page: Comet words and logo instead of the VesperOS evening-desktop copy
+LBRAND=$(echo "$BRAND" | tr 'A-Z' 'a-z')
+sed -i -e '/class="aside"/d' \
+	-e "s|An evening desktop, built to stay out of your way.|Games, apps and music, ready for the couch. Let's make your account.|" \
+	-e "s|Your evening desktop is ready|$BRAND is ready|" \
+	-e "s|Settings, containers and recovery are all in Vesper Settings.|Your games, apps and music are on the home screen. Desktop mode is in Settings.|" \
+	-e "s|value=\"vesperos\"|value=\"$LBRAND\"|" -e "s|alt=\"VesperOS\"|alt=\"$BRAND\"|" \
+	"$ROOT"/usr/share/vesper-oobe/index.html
 sed -i "s/^VERSION=.*/VERSION=\"$VPRETTY\"/; s/^PRETTY_NAME=.*/PRETTY_NAME=\"$BRAND $VPRETTY (built on VesperOS NEXT)\"/; s/^NAME=.*/NAME=\"$BRAND\"/" "$ROOT"/etc/os-release
 printf '%s\n' "BRAND=$BRAND" "VERSION=$VERSION" "BASE=VesperOS NEXT" > "$ROOT"/etc/comet-release
 rm -rf "$ROOT"/var/lib/apt/lists/* "$ROOT"/var/cache/apt/*.bin "$ROOT"/tmp/*

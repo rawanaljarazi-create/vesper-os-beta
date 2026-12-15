@@ -22,6 +22,7 @@ StandardInput=tty
 Environment=XDG_SESSION_TYPE=wayland
 ExecStartPre=-+/usr/bin/plymouth quit
 ExecStart=/usr/bin/cage -d -s -- /usr/bin/vesper-oobe
+ExecStartPost=-+/usr/lib/vesper/vesper-comet-session
 Restart=no
 
 [Install]

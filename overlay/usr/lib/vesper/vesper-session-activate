@@ -1,0 +1,14 @@
+#!/bin/sh
+# Installed Comet: with the boot splash running, GDM starts the auto-login session on a second VT but can put
+# the greeter in front of it (the live image has the same problem: vesper-live-activate). For the first
+# minutes of every boot keep the auto-login user's session in front, so nobody ever lands on a password prompt.
+user=$(sed -n 's/^AutomaticLogin=//p' /etc/gdm3/custom.conf 2>/dev/null | head -n1)
+[ -n "$user" ] || exit 0
+for _ in $(seq 1 150); do
+	for s in $(loginctl list-sessions --no-legend | awk -v u="$user" '$3==u{print $1}'); do
+		[ "$(loginctl show-session "$s" -p Active --value)" = yes ] && continue
+		[ "$(loginctl show-session "$s" -p Type --value)" = wayland ] && loginctl activate "$s" 2>/dev/null
+	done
+	sleep 2
+done
+exit 0

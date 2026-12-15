@@ -84,6 +84,14 @@ class Setup(Service):
         if not self.dryrun:
             with open(conf, "w") as fh:     # in place: keeps the file's owner and mode
                 fh.write("\n".join(out) + "\n")
+        # GDM starts the session saved for the user (AccountsService), which beats DefaultSession: set it
+        # to the console, or the auto-login lands on the GNOME desktop
+        acc = self.path("/var/lib/AccountsService/users/" + user)
+        if not self.dryrun:
+            os.makedirs(os.path.dirname(acc), exist_ok=True)
+            with open(acc, "w") as fh:
+                fh.write("[User]\nSession=vesper-console\nXSession=vesper-console\nSystemAccount=false\n")
+            os.chmod(acc, 0o600)
         return user
 
     def m_finish(self, args, caller):
