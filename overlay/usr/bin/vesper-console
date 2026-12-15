@@ -391,7 +391,7 @@ class Console:
                 reply = {"ok": False, "error": str(e)}
             self.GLib.idle_add(lambda: self.view.evaluate_javascript(
                 "window.vc.reply(%d, %s)" % (msg["id"], json.dumps(json.dumps(reply))), -1, None, None, None, None, None) and False)
-        if msg["op"] in ("library", "emulators", "stats", "launch", "install", "music_list", "controllers", "update_check"):
+        if msg["op"] in ("library", "emulators", "stats", "launch", "install", "music_list", "controllers", "update_check", "install_disks"):
             threading.Thread(target=work, daemon=True).start()
         else:
             work()
@@ -442,6 +442,10 @@ class Console:
             return self.update_check()
         if op in ("update_apply", "update_rollback"):
             return self.update_start("apply" if op == "update_apply" else "rollback")
+        if op == "install_disks":
+            return self.install_disks()
+        if op == "install_start":
+            return self.install_start(a.get("mode"), a.get("disk"))
         if op == "power":
             subprocess.Popen(["systemctl", "poweroff" if a.get("what") == "off" else "reboot"])
             return True
@@ -724,6 +728,53 @@ class Console:
             elif time.time() - started > 60:
                 self.emit("update", {"done": True, "ok": False, "pct": 0,
                                      "text": "The updater did not start (journalctl -u vesper-comet-update@%s)." % what})
+                return False
+            return True
+        self.GLib.timeout_add(1000, poll)
+        return True
+
+    # -- install Comet to disk / repair an installed Comet (live USB only; the root work runs as
+    #    vesper-comet-install@fresh-<disk>|repair-<disk>.service, which refuses anything but a listed disk)
+    INS_STATUS = "/run/vesper-comet-install/status.json"
+
+    def install_disks(self):
+        if not self.is_live():
+            raise RuntimeError("Installing works from the Comet USB.")
+        p = subprocess.run(["/usr/sbin/vesper-comet-install", "disks"], capture_output=True, text=True, timeout=60)
+        try:
+            return json.loads(p.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            raise RuntimeError((p.stderr.strip() or "could not list the disks")[-200:])
+
+    def install_start(self, mode, disk):
+        import re as _re
+        if not self.is_live():
+            raise RuntimeError("Installing works from the Comet USB.")
+        if mode not in ("fresh", "repair") or not _re.match(r"^[a-z0-9]+$", str(disk or "")):
+            raise RuntimeError("bad request")
+        try:
+            t0 = os.stat(self.INS_STATUS).st_mtime
+        except OSError:
+            t0 = 0
+        unit = "vesper-comet-install@%s-%s.service" % (mode, disk)
+        p = subprocess.run(["systemctl", "start", "--no-block", unit], capture_output=True, text=True)
+        if p.returncode:
+            raise RuntimeError(p.stderr.strip() or "could not start the install")
+        started = time.time()
+
+        def poll():
+            try:
+                st = os.stat(self.INS_STATUS)
+                d = json.load(open(self.INS_STATUS)) if st.st_mtime > t0 else None
+            except (OSError, ValueError):
+                d = None
+            if d:
+                self.emit("install", d)
+                if d.get("done"):
+                    return False
+            elif time.time() - started > 60:
+                self.emit("install", {"done": True, "ok": False, "pct": 0,
+                                      "text": "The installer did not start (journalctl -u %s)." % unit})
                 return False
             return True
         self.GLib.timeout_add(1000, poll)

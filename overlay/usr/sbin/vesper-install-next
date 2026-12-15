@@ -2,12 +2,18 @@
 # vesper-install-next — VesperOS NEXT (5.x) guided installer back end.
 #
 #   vesper-install-next fresh --disk /dev/X [--encrypt] [--root-size 48G] [--rootfs SRC] [--yes]
+#   vesper-install-next repair --disk /dev/X [--rootfs SRC] [--yes]
 #   vesper-install-next keep-home (--root-dev /dev/X | --target DIR) [--rootfs SRC] [--force] [--yes]
 #   add --dry-run to print the plan and change nothing
 #
 # fresh      GPT: ESP 512M | BOOT 1G | VESPER_RECOVERY 1.5G | ROOT btrfs (@, @snapshots) | HOME ext4
 #            --encrypt puts ROOT and HOME in LUKS2; BOOT and RECOVERY stay readable so
 #            recovery always boots and can unlock the disk itself.
+# repair     Finds the partitions 'fresh' made on --disk, wipes only the system (btrfs @, /boot, the
+#            bootloader) and unpacks the image again. /home is never formatted. First-boot setup runs on
+#            the next start. Not for encrypted installs (those need a reinstall).
+# Comet: when the image has /etc/comet-release the installed system keeps the Comet splash, boot menu and
+#            console session. VESPER_INSTALL_STATUS=FILE makes every step write a JSON progress file.
 # keep-home  The VesperOS 4 -> 5 upgrade. /home is never formatted, moved or written:
 #            only the old Alpine system directories around it are cleared, then the
 #            NEXT rootfs is unpacked in place and the user, Wi-Fi, Vesper settings and
@@ -20,11 +26,20 @@ ROOTFS_DEFAULT=/cdrom/casper/filesystem.squashfs
 [ -e "$ROOTFS_DEFAULT" ] || ROOTFS_DEFAULT=/run/live/medium/casper/filesystem.squashfs
 MNT=/mnt/vesper-target
 MODE="" DISK="" ROOT_DEV="" TARGET="" ROOTFS="" ENCRYPT=0 ROOT_SIZE=48G YES=0 DRY=0 FORCE=0
+STATUS_FILE=${VESPER_INSTALL_STATUS:-}
+BOOTID=VesperOS
+BRAND=VesperOS
 # directories at the top of the old root that survive the swap untouched
 KEEP_TOP="home lost+found .vesper-swap"
 
 die() { printf 'vesper-install-next: %s\n' "$*" >&2; exit 1; }
 log() { printf '==> %s\n' "$*"; }
+progress() { # PCT TEXT   (JSON for the Comet console, only when VESPER_INSTALL_STATUS is set)
+	[ -n "$STATUS_FILE" ] || return 0
+	printf '{"stage":"install","pct":%s,"text":"%s","done":false,"ok":false,"time":%s}
+' "$1" "$2" "$(date +%s)" > "$STATUS_FILE.tmp" &&
+		mv -f "$STATUS_FILE.tmp" "$STATUS_FILE" || true
+}
 run() { if [ "$DRY" -eq 1 ]; then printf '   [dry-run] %s\n' "$*"; else "$@"; fi; }
 
 usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
@@ -62,12 +77,24 @@ part() { case "$1" in *[0-9]) printf '%sp%s' "$1" "$2" ;; *) printf '%s%s' "$1" 
 # ---------------------------------------------------------------- rootfs
 unpack_rootfs() { # SRC DEST
 	local src=$1 dest=$2
-	log "unpacking VesperOS NEXT rootfs from $src"
+	log "unpacking the system image from $src"
 	if [ -d "$src" ]; then
 		run sh -c "tar -C '$src' --exclude=./home -cf - . | tar -C '$dest' -xpf -"
 	else
 		case "$src" in
-			*.squashfs|*.sqfs) run unsquashfs -f -q -d "$dest" "$src" ;;
+			*.squashfs|*.sqfs)
+				if [ -n "$STATUS_FILE" ] && [ "$DRY" -eq 0 ]; then
+					# -percentage prints one integer per line: map 0..100 onto 25..80 % of the install
+					set +o pipefail
+					unsquashfs -f -percentage -d "$dest" "$src" 2>&1 | while IFS= read -r l; do
+						case "$l" in ''|*[!0-9]*) ;; *) progress $((25 + l * 55 / 100)) "Copying the system" ;; esac
+					done
+					rc=${PIPESTATUS[0]}
+					set -o pipefail
+					[ "$rc" -eq 0 ] || die "unpacking $src failed"
+				else
+					run unsquashfs -f -q -d "$dest" "$src"
+				fi ;;
 			*.tar|*.tar.*) run tar -C "$dest" --exclude=./home -xpf "$src" ;;
 			*) die "unknown rootfs format: $src" ;;
 		esac
@@ -89,7 +116,7 @@ unlive_files() { # R
 		run sed -i -E '/^[[:space:]]*(AutomaticLoginEnable|AutomaticLogin|TimedLoginEnable|TimedLogin|TimedLoginDelay)[[:space:]]*=/d' "$f"
 	done
 	# the temporary live user, only if it is the live one (never a real account restored from 4.x)
-	if [ -f "$r/etc/passwd" ] && grep -q '^vesper:[^:]*:[0-9]*:[0-9]*:VesperOS Live' "$r/etc/passwd"; then
+	if [ -f "$r/etc/passwd" ] && grep -qE '^vesper:[^:]*:[0-9]*:[0-9]*:(VesperOS Live|[A-Za-z0-9 ]+ Player)' "$r/etc/passwd"; then
 		run sed -i '/^vesper:/d' "$r/etc/passwd" "$r/etc/shadow"
 		run sed -i -E 's/(^|[:,])vesper(,|$)/\1\2/g; /^vesper:[^:]*:[0-9]+:$/d' "$r/etc/group" "$r/etc/gshadow" 2>/dev/null || true
 		run rm -rf "$r/home/vesper"
@@ -104,6 +131,25 @@ unlive_files() { # R
 		grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' "$r/etc/default/grub" || echo 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"' >> "$r/etc/default/grub"
 	else
 		run sh -c "printf 'GRUB_DISTRIBUTOR=VesperOS\nGRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\"\nGRUB_TIMEOUT=5\n' > '$r/etc/default/grub'"
+	fi
+}
+
+# Comet image: keep its identity on the installed system. The rootfs already is Comet's (it is the
+# live squashfs); this only stops the VesperOS install steps from re-branding it, and makes sure the
+# first boot runs the account setup and then goes straight into the console.
+comet_files() { # R
+	local r=$1
+	[ -f "$r/etc/comet-release" ] || return 0
+	BRAND=$(sed -n 's/^BRAND=//p' "$r/etc/comet-release" | head -n1); BRAND=${BRAND:-Comet}
+	BOOTID=$BRAND
+	log "Comet image: keeping $BRAND branding, first-boot setup and the console session"
+	[ "$DRY" -eq 1 ] && return 0
+	sed -i "s/VesperOS Recovery/$BRAND Recovery/" "$r/etc/grub.d/41_vesper-recovery" 2>/dev/null || true
+	mkdir -p "$r/var/lib/vesper"
+	touch "$r/var/lib/vesper/oobe-pending"
+	# the console is the session on this system, also if a saved GDM session is ever missing
+	if [ -f "$r/etc/gdm3/custom.conf" ] && ! grep -q '^DefaultSession=' "$r/etc/gdm3/custom.conf"; then
+		sed -i '/^\[daemon\]/a DefaultSession=vesper-console.desktop' "$r/etc/gdm3/custom.conf"
 	fi
 }
 
@@ -315,17 +361,21 @@ swap_root() { # R ROOTFS ROOT_UUID
 
 install_bootloader() { # R  (real installs only)
 	local r=$1
+	progress 84 "Building the boot image"
 	for d in dev proc sys run; do mount --rbind "/$d" "$r/$d"; done
 	[ -d /sys/firmware/efi ] && { mkdir -p "$r/boot/efi"; grep -q ' /boot/efi ' /proc/mounts || true; }
 	chroot "$r" /bin/sh -c 'systemd-sysusers; systemd-tmpfiles --create; dconf update
 		dpkg --purge --force-depends casper lupin-casper 2>/dev/null || true
-		update-alternatives --set default.plymouth /usr/share/plymouth/themes/vesper/vesper.plymouth 2>/dev/null || true
+		[ -f /etc/comet-release ] || update-alternatives --set default.plymouth /usr/share/plymouth/themes/vesper/vesper.plymouth 2>/dev/null || true
 		update-initramfs -u -k all'
 	if chroot "$r" dpkg -s casper >/dev/null 2>&1 || chroot "$r" sh -c 'ls /usr/share/initramfs-tools/scripts/casper* /etc/casper.conf' >/dev/null 2>&1; then
 		die "live-boot leftovers (casper) are still in the target; stopping before the bootloader"
 	fi
+	progress 92 "Installing the bootloader"
 	if [ -d /sys/firmware/efi ]; then
-		chroot "$r" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=VesperOS --recheck
+		chroot "$r" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=$BOOTID --recheck
+		# also the removable-media path, so firmware that forgets its boot entries still finds the system
+		chroot "$r" grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --recheck || true
 	else
 		chroot "$r" grub-install --target=i386-pc "$(lsblk -no PKNAME "$ROOT_DEV" | sed 's|^|/dev/|')"
 	fi
@@ -343,10 +393,48 @@ setup_recovery_dir() { # ROOTFS_MOUNT DEST  — frozen kernel + recovery initram
 	chroot "$r" mkinitramfs -d /usr/lib/vesper/recovery/initramfs-tools -o /tmp/vesper-recovery.img "$(basename "$k" | sed 's/^vmlinuz-//')"
 	mv "$r/tmp/vesper-recovery.img" "$dest/initrd.img"
 	cp "$r/usr/lib/vesper/recovery/recovery.cfg" "$dest/grub/recovery.cfg"
+	[ -f "$r/etc/comet-release" ] && sed -i "s/VesperOS Recovery/$BRAND Recovery/" "$dest/grub/recovery.cfg" || true
 	echo "frozen from $(basename "$k") on $(date -u +%F)" > "$dest/FROZEN"
 }
 
-# ---------------------------------------------------------------- fresh
+# ---------------------------------------------------------------- fresh / repair
+# Everything after the root filesystem holds the unpacked image: fstab, de-live, branding, bootloader.
+finish_install() { # MNT ROOTDEV HOMEDEV BOOT ESP ROOT_PART HOME_PART
+	local mnt=$1 rootdev=$2 homedev=$3 boot=$4 esp=$5 root=$6 home=$7
+	progress 82 "Setting up the system"
+	{
+		echo "UUID=$(blkid -s UUID -o value "$rootdev") / btrfs subvol=@,compress=zstd:1,noatime 0 0"
+		echo "UUID=$(blkid -s UUID -o value "$rootdev") /.snapshots btrfs subvol=@snapshots 0 0"
+		echo "UUID=$(blkid -s UUID -o value "$homedev") /home ext4 defaults,noatime 0 2"
+		echo "UUID=$(blkid -s UUID -o value "$boot") /boot ext4 defaults 0 2"
+		echo "UUID=$(blkid -s UUID -o value "$esp") /boot/efi vfat umask=0077 0 1"
+		echo "LABEL=VESPER_RECOVERY /recovery ext4 ro,noauto 0 0"
+	} > "$mnt/etc/fstab"
+	if [ "$ENCRYPT" -eq 1 ]; then
+		{
+			echo "vesper-root UUID=$(blkid -s UUID -o value "$root") none luks,discard"
+			echo "vesper-home UUID=$(blkid -s UUID -o value "$home") none luks,discard"
+		} > "$mnt/etc/crypttab"
+	fi
+	unlive_files "$mnt"
+	mkdir -p "$mnt/var/lib/vesper"; touch "$mnt/var/lib/vesper/oobe-pending"
+	echo beta > "$mnt/etc/vesper/update-channel"
+	comet_files "$mnt"
+	ROOT_DEV=$root install_bootloader "$mnt"
+	# ESP stub: if the main GRUB config is unreadable, fall through to recovery
+	mkdir -p "$mnt/boot/efi/EFI/$BOOTID"
+	cat >> "$mnt/boot/efi/EFI/$BOOTID/grub.cfg" <<STUB
+# $BRAND: main config missing or unreadable -> standalone recovery
+search --no-floppy --label --set=root VESPER_RECOVERY
+configfile /grub/recovery.cfg
+STUB
+	progress 98 "Finishing"
+	sync
+	umount -R "$mnt" 2>/dev/null || true
+	[ "$ENCRYPT" -eq 1 ] && { cryptsetup close vesper-home 2>/dev/null || true; cryptsetup close vesper-root 2>/dev/null || true; }
+	progress 100 "Installed"
+}
+
 fresh() {
 	[ -b "$DISK" ] || [ "$DRY" -eq 1 ] || die "--disk must be a block device"
 	[ -n "$DISK" ] || die "--disk is required"
@@ -354,11 +442,13 @@ fresh() {
 	esp=$(part "$DISK" 1) boot=$(part "$DISK" 2) rec=$(part "$DISK" 3) root=$(part "$DISK" 4) home=$(part "$DISK" 5)
 	log "fresh install on $DISK: ESP 512M | /boot 1G | VESPER_RECOVERY 1.5G | / btrfs $ROOT_SIZE | /home ext4 (rest)$([ "$ENCRYPT" -eq 1 ] && echo ' | LUKS2 on / and /home')"
 	confirm "ALL DATA ON $DISK WILL BE ERASED."
+	progress 3 "Preparing the disk"
 	run sgdisk --zap-all "$DISK"
 	run sgdisk -n1:0:+512M -t1:ef00 -c1:VESPER_EFI -n2:0:+1G -t2:8300 -c2:VESPER_BOOT \
 		-n3:0:+1536M -t3:8300 -c3:VESPER_RECOVERY -n4:0:+"$ROOT_SIZE" -t4:8304 -c4:VESPER_ROOT \
 		-n5:0:0 -t5:8302 -c5:VESPER_HOME "$DISK"
 	run partprobe "$DISK"
+	run udevadm settle
 	rootdev=$root homedev=$home
 	if [ "$ENCRYPT" -eq 1 ]; then
 		run cryptsetup luksFormat --type luks2 --label VESPER_ROOT_LUKS "$root"
@@ -367,11 +457,13 @@ fresh() {
 		run cryptsetup open "$home" vesper-home
 		rootdev=/dev/mapper/vesper-root homedev=/dev/mapper/vesper-home
 	fi
+	progress 10 "Formatting"
 	run mkfs.vfat -F32 -n VESPEREFI "$esp"
 	run mkfs.ext4 -F -L VESPER_BOOT "$boot"
 	run mkfs.ext4 -F -L VESPER_RECOVERY "$rec"
 	run mkfs.btrfs -f -L VesperOS "$rootdev"
 	run mkfs.ext4 -F -L VESPER_HOME "$homedev"
+	progress 20 "Preparing to copy"
 	run mkdir -p "$MNT"
 	run mount "$rootdev" "$MNT"
 	run btrfs subvolume create "$MNT/@"
@@ -385,43 +477,62 @@ fresh() {
 	run mount "$esp" "$MNT/boot/efi"
 	run mount -o subvol=@snapshots "$rootdev" "$MNT/.snapshots"
 	run mount "$rec" "$MNT/recovery"
+	progress 25 "Copying the system"
 	unpack_rootfs "$ROOTFS" "$MNT"
 	if [ "$DRY" -eq 1 ]; then
-		log "[dry-run] would write fstab/crypttab by UUID, remove casper and the live user/auto-login, rebuild the initramfs, install GRUB (bootloader-id VesperOS) without boot=casper, freeze kernel+recovery initramfs into VESPER_RECOVERY, mark OOBE pending"
+		log "[dry-run] would write fstab/crypttab by UUID, remove casper and the live user/auto-login, rebuild the initramfs, install GRUB (Comet image: bootloader-id Comet, Comet splash kept) without boot=casper, freeze kernel+recovery initramfs into VESPER_RECOVERY, mark OOBE pending"
 		return 0
 	fi
-	{
-		echo "UUID=$(blkid -s UUID -o value "$rootdev") / btrfs subvol=@,compress=zstd:1,noatime 0 0"
-		echo "UUID=$(blkid -s UUID -o value "$rootdev") /.snapshots btrfs subvol=@snapshots 0 0"
-		echo "UUID=$(blkid -s UUID -o value "$homedev") /home ext4 defaults,noatime 0 2"
-		echo "UUID=$(blkid -s UUID -o value "$boot") /boot ext4 defaults 0 2"
-		echo "UUID=$(blkid -s UUID -o value "$esp") /boot/efi vfat umask=0077 0 1"
-		echo "LABEL=VESPER_RECOVERY /recovery ext4 ro,noauto 0 0"
-	} > "$MNT/etc/fstab"
-	if [ "$ENCRYPT" -eq 1 ]; then
-		{
-			echo "vesper-root UUID=$(blkid -s UUID -o value "$root") none luks,discard"
-			echo "vesper-home UUID=$(blkid -s UUID -o value "$home") none luks,discard"
-		} > "$MNT/etc/crypttab"
+	finish_install "$MNT" "$rootdev" "$homedev" "$boot" "$esp" "$root" "$home"
+	log "fresh install complete — remove the USB and restart"
+}
+
+find_part() { # DISK LABEL -> /dev/NAME of the partition with that label
+	lsblk -rpno NAME,LABEL "$1" 2>/dev/null | awk -v l="$2" '$2==l{print $1; exit}'
+}
+
+repair() {
+	[ -n "$DISK" ] || die "--disk is required"
+	[ -b "$DISK" ] || [ "$DRY" -eq 1 ] || die "--disk must be a block device"
+	local esp boot rec root home x n
+	esp=$(find_part "$DISK" VESPEREFI) boot=$(find_part "$DISK" VESPER_BOOT) rec=$(find_part "$DISK" VESPER_RECOVERY)
+	root=$(find_part "$DISK" VesperOS) home=$(find_part "$DISK" VESPER_HOME)
+	for n in esp boot rec root home; do
+		[ -n "${!n}" ] || die "no installed system found on $DISK (missing the $n partition). Encrypted installs cannot be repaired; install again instead."
+	done
+	log "repair $DISK: root $root, home $home (kept), boot $boot, esp $esp, recovery $rec"
+	confirm "This reinstalls the system on $DISK. /home is kept."
+	progress 5 "Opening the installed system"
+	run mkdir -p "$MNT"
+	run mount -o subvol=@,compress=zstd:1,noatime "$root" "$MNT"
+	run mkdir -p "$MNT/home" "$MNT/boot" "$MNT/.snapshots" "$MNT/recovery"
+	run mount "$home" "$MNT/home"
+	run mount "$boot" "$MNT/boot"
+	run mkdir -p "$MNT/boot/efi"
+	run mount "$esp" "$MNT/boot/efi"
+	run mount -o subvol=@snapshots "$root" "$MNT/.snapshots" || true
+	run mount "$rec" "$MNT/recovery"
+	progress 12 "Clearing the old system (your /home stays)"
+	if [ "$DRY" -eq 0 ]; then
+		[ -d "$MNT/home" ] && [ ! -L "$MNT/home" ] || die "$MNT/home is missing; stopping"
+		find "$MNT" -mindepth 1 -maxdepth 1 ! -name home ! -name boot ! -name recovery ! -name .snapshots -exec rm -rf --one-file-system -- {} +
+		find "$MNT/boot" -mindepth 1 -maxdepth 1 ! -name efi -exec rm -rf --one-file-system -- {} +
+		mkdir -p "$MNT/home" "$MNT/boot/efi" "$MNT/recovery" "$MNT/.snapshots"
+	else
+		log "[dry-run] would clear everything on the root subvolume except /home, /boot, /recovery and /.snapshots"
 	fi
-	unlive_files "$MNT"
-	mkdir -p "$MNT/var/lib/vesper"; touch "$MNT/var/lib/vesper/oobe-pending"
-	echo beta > "$MNT/etc/vesper/update-channel"
-	ROOT_DEV=$root install_bootloader "$MNT"
-	# ESP stub: if the main GRUB config is unreadable, fall through to recovery
-	mkdir -p "$MNT/boot/efi/EFI/VesperOS"
-	cat >> "$MNT/boot/efi/EFI/VesperOS/grub.cfg" <<'STUB'
-# VesperOS: main config missing or unreadable -> standalone recovery
-search --no-floppy --label --set=root VESPER_RECOVERY
-configfile /grub/recovery.cfg
-STUB
-	log "fresh install complete — reboot into VesperOS NEXT"
+	progress 25 "Copying the system"
+	unpack_rootfs "$ROOTFS" "$MNT"
+	if [ "$DRY" -eq 1 ]; then log "[dry-run] would write fstab, remove casper, mark OOBE pending, reinstall GRUB"; return 0; fi
+	finish_install "$MNT" "$root" "$home" "$boot" "$esp" "$root" "$home"
+	log "repair complete — remove the USB and restart"
 }
 
 main() {
 	parse "$@"
 	case "$MODE" in
 		fresh) fresh ;;
+		repair) repair ;;
 		keep-home)
 			if [ -n "$TARGET" ]; then
 				swap_root "$TARGET" "$ROOTFS" TEST
@@ -433,7 +544,7 @@ main() {
 				swap_root "$MNT" "$ROOTFS" "$(blkid -s UUID -o value "$ROOT_DEV")"
 			fi ;;
 		''|-h|--help|help) usage ;;
-		*) die "unknown mode $MODE (fresh | keep-home)" ;;
+		*) die "unknown mode $MODE (fresh | repair | keep-home)" ;;
 	esac
 }
 

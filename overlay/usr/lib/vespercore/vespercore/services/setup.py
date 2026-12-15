@@ -51,11 +51,47 @@ class Setup(Service):
             raise ServiceError("invalid hostname")
         return self.run(["hostnamectl", "set-hostname", name])
 
+    def _comet_user(self):
+        # the account the setup just made: the first normal user in /etc/passwd
+        try:
+            for line in open(self.path("/etc/passwd")):
+                f = line.split(":")
+                if len(f) > 6 and 1000 <= int(f[2]) < 60000 and not f[6].strip().endswith("nologin"):
+                    return f[0]
+        except (OSError, ValueError):
+            pass
+        return None
+
+    def _comet_autologin(self):
+        # Comet is a console: after the setup, start straight into it as the new account.
+        if not os.path.exists(self.path("/etc/comet-release")):
+            return None
+        user, conf = self._comet_user(), self.path("/etc/gdm3/custom.conf")
+        if not user or not os.path.exists(conf):
+            return None
+        keys = ("AutomaticLoginEnable", "AutomaticLogin", "DefaultSession")
+        out, done = [], False
+        for line in open(conf).read().splitlines():
+            if line.split("=")[0].strip().lstrip("#").strip() in keys and not line.lstrip().startswith("#"):
+                continue
+            out.append(line)
+            if line.strip() == "[daemon]" and not done:
+                out += ["AutomaticLoginEnable=true", "AutomaticLogin=" + user, "DefaultSession=vesper-console.desktop"]
+                done = True
+        if not done:
+            out = ["[daemon]", "AutomaticLoginEnable=true", "AutomaticLogin=" + user,
+                   "DefaultSession=vesper-console.desktop", ""] + out
+        if not self.dryrun:
+            with open(conf, "w") as fh:     # in place: keeps the file's owner and mode
+                fh.write("\n".join(out) + "\n")
+        return user
+
     def m_finish(self, args, caller):
         self._guard()
+        auto = self._comet_autologin()
         if not self.dryrun:
             os.unlink(self.pending())
-        return {"finished": True}
+        return {"finished": True, "autologin": auto}
 
 
 SERVICE = Setup

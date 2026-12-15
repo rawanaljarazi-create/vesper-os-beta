@@ -7,7 +7,7 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 VERSION=${1:?version}; OUT=${2:?out}
 FILES="usr/sbin/vesper-comet-update usr/sbin/vesper-install-next usr/lib/systemd/system/vesper-comet-update@.service
 etc/polkit-1/rules.d/51-comet-update.rules usr/bin/vesper-console usr/share/vesper-console/app.js
-usr/share/vesper-console/app.css usr/share/vesper-console/index.html usr/bin/comet-install usr/lib/systemd/system/vesper-oobe.service"
+usr/share/vesper-console/app.css usr/share/vesper-console/index.html usr/bin/comet-install usr/lib/systemd/system/vesper-oobe.service usr/lib/vespercore/vespercore/services/setup.py"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 for f in $FILES; do mkdir -p "$TMP/root/$(dirname "$f")"; cp "$REPO/overlay/$f" "$TMP/root/$f"; done
 mkdir -p "$TMP/root/etc/vesper"

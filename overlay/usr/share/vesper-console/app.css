@@ -133,3 +133,15 @@ footer{background:var(--glass);backdrop-filter:blur(16px);padding:1.4vh 4vw}
 .updbar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--a4),var(--a3));transition:width .8s cubic-bezier(.2,.8,.2,1)}
 .updtext{font-size:1.9vh;min-height:2.6vh}
 .updspin{width:6vh;height:6vh;margin:2vh 0;border-radius:50%;background:conic-gradient(var(--a1),var(--a2),var(--a3),var(--a4),var(--a1));animation:spin 1.4s linear infinite;-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - .9vh),#000 calc(100% - .8vh))}
+
+/* install Comet to disk (live USB) */
+.btn.disk{display:block;margin-bottom:1.2vh;padding:1.6vh 2vw;border-radius:2.4vh}
+.btn.disk b{display:block;font-size:2.4vh}.btn.disk span{display:block;font-size:1.8vh;font-weight:600;opacity:.75;margin-top:.3vh}
+.inst .btns{flex-wrap:wrap}
+.inst .btns:has(.disk){flex-direction:column}
+.btn.red{background:rgba(229,56,79,.16);color:#c4263d}
+.btn.red.focus{background:#e5384f;color:#fff;box-shadow:0 1vh 2.6vh rgba(229,56,79,.55)}
+.sheet.danger{box-shadow:0 0 0 .5vh #e5384f,0 4vh 10vh rgba(0,0,0,.3)}
+.dangerbox{margin:1.6vh 0;padding:2vh 1.6vw;border-radius:2vh;background:#e5384f;color:#fff}
+.dangerbox b{display:block;font-size:3vh;font-weight:800;margin-bottom:.8vh}
+.dangerbox span{display:block;font-size:2vh;line-height:1.5;font-weight:600}

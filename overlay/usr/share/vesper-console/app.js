@@ -199,6 +199,69 @@ var vc = (function () {
     if (p.ok) updShow("Ready to restart", "<p>" + esc(p.text) + "</p>", [btn("Restart now", function () { call("power", { what: "reboot" }); }), btn("Later", function () { closeOverlay(); })], 100);
     else updShow("The update stopped", "<p>" + esc(p.text) + "</p>", [btn("Close", function () { closeOverlay(); })]);
   }
+
+  // ---------------------------------------------------------------- install Comet to disk (live USB only)
+  function instShow(title, html, buttons, o) {
+    o = o || {};
+    var s = el("div", "sheet upd inst" + (o.danger ? " danger" : ""));
+    s.innerHTML = '<div class="updhead"><div class="updlogo"><i></i></div><div><h1>' + esc(title) + "</h1>" +
+      '<p class="updver">Running from the USB: @BRAND@ ' + esc(S.version || "@VERSION@") + "</p></div></div>" + html +
+      (o.progress != null ? '<div class="updbar"><i id="updfill" style="width:' + o.progress + '%"></i></div><p id="updtext" class="updtext"></p>' : "");
+    var b = el("div", "btns"); (buttons || []).forEach(function (x) { b.appendChild(x); }); s.appendChild(b);
+    openOverlay(s, buttons && buttons.length ? buttons : null);
+    if (o.rows) { overlay.rows = o.rows; paint(); }
+    if (o.lock) overlay.lock = true;
+  }
+  function dbtn(html, act, cls) { var b = el("div", "btn disk" + (cls ? " " + cls : ""), html); b._o = { act: act }; return b; }
+  function diskLine(d) {
+    var parts = d.parts && d.parts.length ? d.parts.length + (d.parts.length === 1 ? " partition" : " partitions") : "empty";
+    return "<b>" + esc(d.model) + "</b><span>" + esc(d.sizeText) + " · " + esc(d.name) + (d.removable ? " · removable" : "") + " · " + esc(parts) + "</span>";
+  }
+  function instClose() { return btn("Cancel", function () { closeOverlay(); }); }
+  function installSheet(mode) {
+    var repair = mode === "repair";
+    instShow(repair ? "Repair installed @BRAND@" : "Install @BRAND@ to disk", '<p>Looking for disks…</p><div class="updspin"></div>', []);
+    call("install_disks").then(function (all) {
+      var disks = repair ? all.filter(function (d) { return d.repairable; }) : all;
+      if (!disks.length) {
+        return instShow(repair ? "No installed @BRAND@ found" : "No disk found",
+          "<p>" + (repair ? "I could not find a @BRAND@ install made by this installer. Use Install @BRAND@ to disk instead." :
+            "Only the USB you started from was found, or the disks are too small. @BRAND@ needs a disk of at least 20 GB.") + "</p>", [instClose()]);
+      }
+      var bs = disks.map(function (d) { return dbtn(diskLine(d), function () { confirmSheet(mode, d); }); });
+      var cancel = instClose();
+      instShow(repair ? "Which install should I repair?" : "Where should @BRAND@ go?",
+        "<p>" + (repair ? "Your files in /home are kept." : "Pick the disk. Nothing changes until you confirm on the next screen.") + "</p>", bs.concat([cancel]),
+        { rows: bs.map(function (b) { return [b]; }).concat([[cancel]]) });
+    }, function (e) { instShow("Can't list the disks", "<p>" + esc(e.message) + "</p>", [instClose()]); });
+  }
+  function confirmSheet(mode, d) {
+    var repair = mode === "repair", go, no = btn("Cancel", function () { closeOverlay(); });
+    if (repair) {
+      go = btn("Repair now", function () { runInstall(mode, d); });
+      return instShow("Repair " + d.model + "?",
+        "<p>" + esc(d.model) + " · " + esc(d.sizeText) + " (" + esc(d.name) + ")</p>" +
+        '<p class="legal">@BRAND@ is put back on this disk, with a fresh setup on the next start. Your /home (games, saves, files) is kept.</p>', [no, go]);
+    }
+    go = btn("Erase and install", function () { runInstall(mode, d); }); go.classList.add("red");
+    var what = d.parts && d.parts.length ? d.parts.map(function (p) { return (p.label || p.fs || "partition") + " " + (p.size / 1e9 >= 1 ? Math.round(p.size / 1e9) + " GB" : Math.round(p.size / 1e6) + " MB"); }).slice(0, 6).join(" · ") : "nothing on it now";
+    instShow("Erase " + d.model + "?",
+      '<div class="dangerbox"><b>EVERYTHING on this disk will be erased.</b><span>' + esc(d.model) + " · " + esc(d.sizeText) + " (" + esc(d.name) + ")</span>" +
+      "<span>Now on it: " + esc(what) + "</span><span>This cannot be undone.</span></div>", [no, go], { danger: true });
+  }
+  function runInstall(mode, d) {
+    sfx("select");
+    call("install_start", { mode: mode, disk: d.name }).then(function () {
+      instShow(mode === "repair" ? "Repairing @BRAND@" : "Installing @BRAND@", "<p>Keep the power on and don't take out the USB.</p>", [], { progress: 1, lock: true });
+    }, function (e) { instShow("Can't start", "<p>" + esc(e.message) + "</p>", [instClose()]); });
+  }
+  function instEvent(p) {
+    var f = document.getElementById("updfill"), t = document.getElementById("updtext");
+    if (!p.done) { if (f) { f.style.width = p.pct + "%"; t.textContent = p.text + " · " + p.pct + "%"; } return; }
+    sfx(p.ok ? "notify" : "back");
+    if (p.ok) instShow("@BRAND@ is installed", "<p>" + esc(p.text) + "</p>", [btn("Restart now", function () { call("power", { what: "reboot" }); }), btn("Not yet", function () { closeOverlay(); })], { progress: 100 });
+    else instShow("The install stopped", "<p>" + esc(p.text) + "</p>", [btn("Close", function () { closeOverlay(); })]);
+  }
   // ---------------------------------------------------------------- pages
   function hero(t, d) { return '<div class="hero"><div class="t" id="ht">' + esc(t) + '</div><div class="d" id="hd">' + esc(d) + "</div></div>"; }
   function row(container, tiles) { var r = el("div", "row"); tiles.forEach(function (t) { r.appendChild(t); }); container.appendChild(r); rows.push(tiles); return r; }
@@ -265,6 +328,10 @@ var vc = (function () {
         item("About", "@BRAND@ @VERSION@ · built on VesperOS NEXT · VesperCore", function () { toast("@BRAND@ @VERSION@ — built on VesperOS NEXT (Ubuntu 26.04) with VesperCore services"); }),
         item("Desktop mode", "Switch to the GNOME desktop", function () { sfx("select"); showLaunch("Desktop mode", "Switching to the VesperOS desktop…"); call("desktop_mode").catch(function (e) { closeOverlay(true); toast(e.message); }); })
       ];
+      if (S.live) items = [
+        item("Install @BRAND@ to disk", "Erases a disk, then installs", function () { installSheet("fresh"); }),
+        item("Repair installed @BRAND@", "Put the system back, keep /home", function () { installSheet("repair"); })
+      ].concat(items);
       items.forEach(function (i) { l.appendChild(i); rows.push([i]); });
     }
     Array.prototype.forEach.call(document.querySelectorAll(".page"), function (p) { p.className = "page" + (p === pg ? " on" : (+Object.keys(page).find(function (k) { return page[k] === p; }) < n ? " left" : "")); });
@@ -330,9 +397,9 @@ var vc = (function () {
   function input(b) {
     if (b === "up") move(-1, 0); else if (b === "down") move(1, 0); else if (b === "left") move(0, -1); else if (b === "right") move(0, 1);
     else if (b === "a" || b === "start") activate();
-    else if (b === "b") { if (overlay) closeOverlay(); else if (tab) goTab(0); else sfx("back"); }
+    else if (b === "b") { if (overlay && overlay.lock) return; if (overlay) closeOverlay(); else if (tab) goTab(0); else sfx("back"); }
     else if (b === "lb") { if (!overlay) goTab(tab - 1); } else if (b === "rb") { if (!overlay) goTab(tab + 1); }
-    else if (b === "home") { if (overlay) closeOverlay(true); goTab(0); }
+    else if (b === "home") { if (overlay && overlay.lock) return; if (overlay) closeOverlay(true); goTab(0); }
     else if (b === "y") { var c = (rows[fr] || [])[fc]; if (c && c._o && c._o.desc) toast(c._o.desc); }
   }
   function refreshEmus() { return call("emulators").then(function (e) { emus = e; build(); }); }
@@ -352,6 +419,7 @@ var vc = (function () {
     if (kind === "install") { var ip = document.getElementById("instprog"); if (ip) ip.textContent = p.text; if (p.done) { sfx(p.ok ? "notify" : "back"); toast(p.ok ? "Installed" : p.text); refreshEmus(); } }
     if (kind === "cover") return setCover(p.id, p.url);
     if (kind === "update") return updEvent(p);
+    if (kind === "install") return instEvent(p);
     if (kind === "exited") { refreshFor(tab); if (p.id) toast("Played " + hrs(p.seconds)); }
   }
   document.addEventListener("keydown", function (e) {

@@ -1,0 +1,183 @@
+#!/usr/bin/python3
+"""vesper-comet-install — the root side of Settings > "Install Comet to disk" / "Repair installed Comet".
+
+  vesper-comet-install disks        JSON: the disks Comet can go on (never the USB it booted from)
+  vesper-comet-install status       JSON progress of a running/finished install
+  vesper-comet-install run SPEC     SPEC = fresh-<disk> | repair-<disk>   (e.g. fresh-nvme0n1); started by
+                                    vesper-comet-install@SPEC.service, which polkit lets the active local user
+                                    start. Only works on the live USB, and only on a disk listed by 'disks'.
+
+It wraps vesper-install-next (the same code as 'vesper-install-next fresh|repair'); nothing else is exposed.
+Test hooks: COMET_INSTALL_FAKE_DISKS=file.json (disks), COMET_INSTALL_DRY=1 (pass --dry-run), COMET_INSTALL_STATUS.
+"""
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+STATUS = os.environ.get("COMET_INSTALL_STATUS", "/run/vesper-comet-install/status.json")
+RUN = os.path.dirname(STATUS)
+MIN_GB = 20
+GIB = 1 << 30
+
+
+def sh(argv):
+    return subprocess.run(argv, capture_output=True, text=True)
+
+
+def is_live():
+    try:
+        if "boot=casper" in open("/proc/cmdline").read().split():
+            return True
+    except OSError:
+        pass
+    return os.path.isdir("/cdrom/casper") or os.path.isdir("/run/live/medium/casper")
+
+
+def live_disks():
+    """Whole-disk names that hold the medium we booted from."""
+    out = set()
+    for mp in ("/cdrom", "/run/live/medium", "/isodevice"):
+        src = sh(["findmnt", "-no", "SOURCE", mp]).stdout.strip()
+        if src.startswith("/dev/"):
+            pk = sh(["lsblk", "-no", "PKNAME", src]).stdout.split()
+            out.add(pk[0] if pk else os.path.basename(src))
+    return out
+
+
+def size_text(b):
+    return "%d GB" % round(b / 1e9) if b >= 1e11 else ("%.1f GB" % (b / 1e9))
+
+
+def disks():
+    fake = os.environ.get("COMET_INSTALL_FAKE_DISKS")
+    if fake:
+        return json.load(open(fake))
+    j = json.loads(sh(["lsblk", "-J", "-b", "-o", "NAME,TYPE,SIZE,MODEL,VENDOR,TRAN,RM,RO,FSTYPE,LABEL,MOUNTPOINTS"]).stdout or "{}")
+    skip = live_disks()
+    res = []
+    for d in j.get("blockdevices", []):
+        n = d.get("name", "")
+        if d.get("type") != "disk" or re.match(r"^(loop|zram|sr|ram|nbd|fd|md|dm-)", n):
+            continue
+        if n in skip or d.get("ro") in (True, "1", 1):
+            continue
+        size = int(d.get("size") or 0)
+        if size < MIN_GB * 1e9:
+            continue
+        parts = []
+        labels = set()
+        for c in d.get("children") or []:
+            parts.append({"name": c["name"], "fs": c.get("fstype") or "", "label": c.get("label") or "", "size": int(c.get("size") or 0)})
+            if c.get("label"):
+                labels.add(c["label"])
+        model = " ".join(((d.get("vendor") or "").strip() + " " + (d.get("model") or "").strip()).split()) or "Disk"
+        res.append({"name": n, "dev": "/dev/" + n, "size": size, "sizeText": size_text(size), "model": model,
+                    "tran": d.get("tran") or "", "removable": d.get("rm") in (True, "1", 1),
+                    "parts": parts, "repairable": {"VesperOS", "VESPER_HOME", "VESPER_BOOT", "VESPEREFI", "VESPER_RECOVERY"} <= labels})
+    res.sort(key=lambda x: (x["removable"], x["name"]))
+    return res
+
+
+def write_status(**kw):
+    os.makedirs(os.path.dirname(STATUS), exist_ok=True)
+    d = {"stage": "install", "pct": 0, "text": "", "done": False, "ok": False, "time": int(time.time())}
+    try:
+        d.update(json.load(open(STATUS)))
+    except (OSError, ValueError):
+        pass
+    d.update(kw)
+    d["time"] = int(time.time())
+    tmp = STATUS + ".tmp"
+    json.dump(d, open(tmp, "w"))
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, STATUS)
+
+
+def root_size(total):
+    """btrfs root: 48G on a big disk, else about 55% of what is left after the fixed partitions."""
+    rest = total / GIB - 3.1
+    return "48G" if rest >= 90 else "%dG" % max(12, int(rest * 0.55))
+
+
+def run(spec):
+    m = re.match(r"^(fresh|repair)-([a-z0-9]+)$", spec or "")
+    if not m:
+        print("bad request", file=sys.stderr)
+        return 2
+    mode, name = m.groups()
+    if not is_live() and not os.environ.get("COMET_INSTALL_FAKE_DISKS"):
+        print("only runs from the Comet USB", file=sys.stderr)
+        return 2
+    target = [d for d in disks() if d["name"] == name]
+    if not target:
+        print("that disk is not an install target", file=sys.stderr)
+        return 2
+    d = target[0]
+    os.makedirs(RUN, exist_ok=True)
+    lock = open(RUN + "/lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("an install is already running", file=sys.stderr)
+        return 2
+    if not os.path.exists("/sys/firmware/efi") and not os.environ.get("COMET_INSTALL_DRY"):
+        write_status(pct=0, text="This computer started in legacy BIOS mode. Comet needs UEFI: restart, pick the USB's UEFI entry, and try again.", done=True, ok=False)
+        return 1
+    try:
+        os.unlink(STATUS)
+    except OSError:
+        pass
+    write_status(pct=1, text="Starting", mode=mode, disk=d["dev"], done=False, ok=False)
+    # nothing of the disk may stay mounted
+    for p in sh(["lsblk", "-rno", "NAME,MOUNTPOINT", d["dev"]]).stdout.splitlines():
+        f = p.split(None, 1)
+        if len(f) == 2 and f[1].strip():
+            sh(["umount", "-R", f[1].strip()])
+    argv = [os.environ.get("COMET_INSTALL_NEXT", "/usr/sbin/vesper-install-next"), mode, "--disk", d["dev"], "--yes"]
+    if mode == "fresh":
+        argv += ["--root-size", root_size(d["size"])]
+    if os.environ.get("COMET_INSTALL_DRY"):
+        argv.append("--dry-run")
+    env = dict(os.environ, VESPER_INSTALL_STATUS=STATUS + ".prog")
+    log = open(RUN + "/install.log", "w")
+    p = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, env=env)
+    # relay the installer's progress file into the status the console polls
+    while p.poll() is None:
+        try:
+            pr = json.load(open(STATUS + ".prog"))
+            write_status(pct=pr["pct"], text=pr["text"])
+        except (OSError, ValueError, KeyError):
+            pass
+        time.sleep(1)
+    log.close()
+    if p.returncode == 0:
+        write_status(pct=100, done=True, ok=True,
+                     text="Comet is installed. Take out the USB, then restart. Setup starts on the first boot.")
+        return 0
+    tail = [l for l in open(RUN + "/install.log").read().splitlines() if l.strip()][-1:] or ["the installer stopped"]
+    write_status(done=True, ok=False, text=("The install stopped: " + re.sub(r"^vesper-install-next: ", "", tail[0]))[:240])
+    return 1
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "disks":
+        print(json.dumps(disks()))
+    elif cmd == "status":
+        try:
+            print(open(STATUS).read().strip())
+        except OSError:
+            print("{}")
+    elif cmd == "run":
+        sys.exit(run(sys.argv[2] if len(sys.argv) > 2 else ""))
+    else:
+        print(__doc__)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
