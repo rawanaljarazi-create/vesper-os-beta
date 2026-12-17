@@ -1,9 +1,9 @@
-# Comet 1.0.0-alpha7 (built on VesperOS NEXT)
+# Comet 1.0.0-alpha8 (built on VesperOS NEXT)
 
 Comet is the living-room / TV game console edition of VesperOS NEXT. It boots into a fullscreen,
 controller-first console UI and keeps the GNOME desktop one switch away ("Desktop mode").
 
-Build: `sudo recipe/build-console-iso.sh WORKDIR` → `WORKDIR/release/comet-1.0.0-alpha7-x86_64.iso` (label `COMET`).
+Build: `sudo recipe/build-console-iso.sh WORKDIR` → `WORKDIR/release/comet-1.0.0-alpha8-x86_64.iso` (label `COMET`).
 Branding is one set of variables at the top of the script: `BRAND`, `VERSION`, `LABEL`, `SLUG`.
 
 | Piece | Where |
@@ -27,6 +27,10 @@ Xbox One is left out because no usable emulator exists.
 - Removed the generated placeholder/demo games. The library only shows games you add.
 - Real cover art (see "Cover art" above). Switch commercial dumps keep their icon encrypted, and Comet never touches keys, so they get a cover from your own art only.
 - Empty library: a clean "Add your games" panel instead of fake tiles.
+
+## Changes in 1.0.0-alpha8
+- Get Apps: installing an app no longer opens the "Comet is installed / Restart now" sheet of the disk installer. App installs report on their own channel, stay in the app's sheet with progress, and when they finish the sheet switches to Open and the tile loses its Get badge. No restart is needed.
+- Xenia Canary download fixed: upstream renamed the Linux asset (now `xenia_canary_linux.tar_.xz`), so the old fixed URL returned 404. Comet now reads the real asset name from the latest official release and falls back to the known names. The archive is unpacked by Python, so the missing `xz` tool no longer breaks it.
 
 ## Changes in 1.0.0-alpha7
 - **Install Comet to disk, with only the controller.** On the live USB, Settings now starts with "Install Comet to disk" and "Repair installed Comet". The first lists the internal disks (model, size, what is on them), never the USB you booted from, asks for a red "everything on this disk will be erased" confirmation (Cancel is selected first), then shows a progress screen and ends with "Restart now". Arrow keys + Enter work as well as the pad. The root work runs as `vesper-comet-install@fresh-<disk>|repair-<disk>.service` (`usr/sbin/vesper-comet-install`, a thin wrapper around `vesper-install-next`); polkit lets the active local user start only those units, and the wrapper refuses anything but the live USB and a disk it lists itself.

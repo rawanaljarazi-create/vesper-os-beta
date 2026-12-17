@@ -36,7 +36,7 @@ EMULATORS = {
     "ryubing": {"name": "Ryubing (Ryujinx)", "flatpak": "io.github.ryubing.Ryujinx", "for": "Nintendo Switch",
                 "state": "Mature: most of the library is playable on a decent GPU.",
                 "needs": "prod.keys/title.keys and firmware dumped from your own Switch, plus your own game dumps."},
-    "xenia": {"name": "Xenia Canary", "download": "https://github.com/xenia-canary/xenia-canary-releases/releases/latest/download/xenia_canary_linux.tar.xz",
+    "xenia": {"name": "Xenia Canary", "download": "https://github.com/xenia-canary/xenia-canary-releases/releases/latest",
               "for": "Xbox 360", "state": "Experimental on Linux: the native build is early and many games do not boot or have glitches. The Windows build via Wine/Proton is often further along.",
               "needs": "Your own Xbox 360 disc images or XEX dumps. No firmware is required."},
     "retroarch": {"name": "RetroArch", "binary": "/usr/bin/retroarch", "for": "Retro consoles",

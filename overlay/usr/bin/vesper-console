@@ -570,12 +570,98 @@ class Console:
             return {"needs": plan["needs"]}
         return self.spawn(plan["argv"], plan["id"], plan["title"])
 
+    XENIA_REPO = "https://github.com/xenia-canary/xenia-canary-releases"
+    # asset names upstream has used for the Linux build (it became "xenia_canary_linux.tar_.xz")
+    XENIA_ASSETS = ("xenia_canary_linux.tar_.xz", "xenia_canary_linux.tar.xz")
+
+    def xenia_urls(self):
+        """Download URLs for the newest official Linux build: read the real asset name from the
+        latest release page first, then fall back to the known names."""
+        urls = []
+        try:
+            tag_url = subprocess.run(["curl", "-fsSL", "--connect-timeout", "20", "-o", "/dev/null",
+                                      "-w", "%{url_effective}", self.XENIA_REPO + "/releases/latest"],
+                                     capture_output=True, text=True, timeout=60).stdout.strip()
+            tag = tag_url.rsplit("/tag/", 1)[1] if "/tag/" in tag_url else ""
+            if tag:
+                page = subprocess.run(["curl", "-fsSL", "--connect-timeout", "20",
+                                       self.XENIA_REPO + "/releases/expanded_assets/" + tag],
+                                      capture_output=True, text=True, timeout=60).stdout
+                import re
+                for href in re.findall(r'href="(/xenia-canary/xenia-canary-releases/releases/download/[^"]+)"', page):
+                    name = href.rsplit("/", 1)[1].lower()
+                    if "linux" in name and ".tar" in name:
+                        urls.append("https://github.com" + href)
+        except (OSError, subprocess.SubprocessError, IndexError) as ex:
+            log("xenia: release lookup failed", repr(ex))
+        urls += [self.XENIA_REPO + "/releases/latest/download/" + n for n in self.XENIA_ASSETS]
+        return list(dict.fromkeys(urls))
+
+    def install_xenia(self, prog):
+        import tarfile
+        d = os.path.join(DATA, "xenia")
+        os.makedirs(d, exist_ok=True)
+        tar = os.path.join(d, "download.tar.xz")
+        prog("Finding the newest Xenia Canary build on github.com/xenia-canary")
+        got = False
+        for url in self.xenia_urls():
+            try:
+                os.unlink(tar)
+            except OSError:
+                pass
+            p = subprocess.Popen(["curl", "-fsSL", "--connect-timeout", "20", "--retry", "2", "-o", tar, url],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            while True:
+                try:
+                    p.wait(timeout=1)
+                    break
+                except subprocess.TimeoutExpired:
+                    try:
+                        prog("Downloading Xenia Canary · %.1f MB" % (os.path.getsize(tar) / 1e6))
+                    except OSError:
+                        pass
+            if p.returncode == 0 and os.path.getsize(tar) > 0:
+                got = True
+                break
+            log("xenia: download failed", url, p.returncode, (p.stderr.read() or "").strip()[-200:])
+        if not got:
+            return False, "Couldn't download Xenia Canary from GitHub. Check the network and try again."
+        prog("Unpacking Xenia Canary")
+        # Python unpacks the .xz itself, so this does not need the xz tool on the system
+        try:
+            with tarfile.open(tar, "r:*") as t:
+                m = next((m for m in t.getmembers() if m.isfile() and os.path.basename(m.name) == "xenia_canary"), None)
+                if m is None:
+                    return False, "The Xenia Canary download did not contain the Linux program."
+                src = t.extractfile(m)
+                dst = os.path.join(d, "xenia_canary")
+                with open(dst + ".part", "wb") as out:
+                    shutil.copyfileobj(src, out)
+            os.chmod(dst + ".part", 0o755)
+            os.replace(dst + ".part", dst)
+        except (OSError, tarfile.TarError, EOFError) as ex:
+            log("xenia: unpack failed", repr(ex))
+            return False, "Couldn't unpack Xenia Canary: %s" % ex
+        finally:
+            try:
+                os.unlink(tar)
+            except OSError:
+                pass
+        return True, "Xenia Canary is installed"
+
     def install(self, key):
         emus = core("emulators")
         e = emus[key]
+        name = e.get("name", key)
+
+        # "appinstall", not "install": "install" is the Install Comet to disk progress
+        # channel, and sharing it made app installs open the system installer's Restart sheet
         def prog(text, done=False, ok=True):
-            self.GLib.idle_add(lambda: self.emit("install", {"key": key, "text": text, "done": done, "ok": ok}) and False)
+            self.GLib.idle_add(lambda: self.emit("appinstall", {"key": key, "name": name, "text": text,
+                                                                "done": done, "ok": ok}) and False)
+        msg = None
         if "flatpak" in e:
+            prog("Installing %s from Flathub" % name)
             subprocess.run(["flatpak", "remote-add", "--user", "--if-not-exists", "flathub",
                             "https://dl.flathub.org/repo/flathub.flatpakrepo"], capture_output=True)
             p = subprocess.Popen(["flatpak", "install", "--user", "-y", "--noninteractive", "flathub", e["flatpak"]],
@@ -586,20 +672,12 @@ class Console:
                     prog(line[-90:])
             ok = p.wait() == 0
         elif key == "xenia":
-            d = os.path.join(DATA, "xenia")
-            os.makedirs(d, exist_ok=True)
-            prog("Downloading Xenia Canary from github.com/xenia-canary")
-            tar = os.path.join(d, "xenia_canary_linux.tar.xz")
-            r = subprocess.run(["curl", "-fL", "-o", tar, e["download"]], capture_output=True, text=True)
-            ok = r.returncode == 0 and subprocess.run(["tar", "-C", d, "-xf", tar]).returncode == 0
-            if ok:
-                for f in glob.glob(os.path.join(d, "**", "xenia_canary"), recursive=True):
-                    if f != os.path.join(d, "xenia_canary"):
-                        shutil.move(f, os.path.join(d, "xenia_canary"))
-                os.chmod(os.path.join(d, "xenia_canary"), 0o755)
+            ok, msg = self.install_xenia(prog)
         else:
             ok = False
-        prog("Installed" if ok else "Install failed (check the network)", True, ok)
+        if ok and not core("emulators").get(key, {}).get("installed"):
+            ok, msg = False, "%s finished installing but @BRAND@ can't find it yet." % name
+        prog(msg or ("%s is installed" % name if ok else "Install failed (check the network)"), True, ok)
         return {"ok": ok}
 
     # -- media kiosk windows (YouTube TV, Plex web)

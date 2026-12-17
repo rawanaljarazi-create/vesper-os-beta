@@ -117,6 +117,18 @@ var vc = (function () {
     openOverlay(n, null);
   }
   function btn(label, act) { var b = el("div", "btn", esc(label)); b._o = { act: act }; return b; }
+  var getCtx = null;
+  // app install progress (Get Apps): stays in the app's own sheet, never the system installer
+  function appInstEvent(p) {
+    var ip = document.getElementById("instprog");
+    if (ip) ip.textContent = p.text;
+    if (!p.done) return;
+    sfx(p.ok ? "notify" : "back"); toast(p.text);
+    refreshEmus().then(function () {
+      // the sheet for this app is still open: redraw it so its button now says Open
+      if (overlay && getCtx && getCtx.key === p.key && document.getElementById("instprog")) getSheet(getCtx.key, getCtx.game);
+    });
+  }
   function getSheet(key, game) {
     var e = emus[key]; if (!e) return;
     var s = el("div", "sheet");
@@ -126,9 +138,12 @@ var vc = (function () {
     var b = el("div", "btns");
     var ib = btn(e.installed ? "Open" : "Install", function () {
       if (e.installed) { closeOverlay(true); return game ? launchGame(game) : launchApp(key, e.name); }
-      sfx("select"); document.getElementById("instprog").textContent = "Installing…";
-      call("install", { key: key }).then(refreshEmus);
+      if (ib._busy) return;
+      ib._busy = true; ib.textContent = "Installing…";
+      sfx("select"); document.getElementById("instprog").textContent = "Installing " + e.name + "…";
+      call("install", { key: key }).then(refreshEmus, function (er) { ib._busy = false; ib.textContent = "Install"; toast(er.message); });
     });
+    getCtx = { key: key, game: game };
     var cb = btn("Not now", function () { closeOverlay(); });
     b.appendChild(ib); b.appendChild(cb); s.appendChild(b);
     openOverlay(s, [ib, cb]);
@@ -416,7 +431,7 @@ var vc = (function () {
       if (p.event === "connected") { S.pads = p.name; c.textContent = p.name.replace(/Microsoft X-Box 360 pad|Xbox Wireless Controller/i, "Xbox controller"); c.className = "chip ok"; sfx("notify"); toast("Controller connected: " + p.name); }
       else { S.pads = ""; c.textContent = "No controller"; c.className = "chip"; toast("Controller disconnected"); }
     }
-    if (kind === "install") { var ip = document.getElementById("instprog"); if (ip) ip.textContent = p.text; if (p.done) { sfx(p.ok ? "notify" : "back"); toast(p.ok ? "Installed" : p.text); refreshEmus(); } }
+    if (kind === "appinstall") return appInstEvent(p);
     if (kind === "cover") return setCover(p.id, p.url);
     if (kind === "update") return updEvent(p);
     if (kind === "install") return instEvent(p);
