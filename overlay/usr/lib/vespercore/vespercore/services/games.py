@@ -33,7 +33,7 @@ EMULATORS = {
     "shadps4": {"name": "shadPS4", "flatpak": "net.shadps4.shadPS4", "for": "PlayStation 4",
                 "state": "Early but improving; a growing list of PS4 games boot. Needs a Vulkan GPU.",
                 "needs": "Your own PS4 game dumps (decrypted, from a console you own) and, for some games, your own firmware modules."},
-    "ryubing": {"name": "Ryubing (Ryujinx)", "flatpak": "io.github.ryubing.Ryujinx", "for": "Nintendo Switch",
+    "ryubing": {"name": "Ryubing (Ryujinx)", "flatpak": "app.ryujinx.Ryujinx", "for": "Nintendo Switch",
                 "state": "Mature: most of the library is playable on a decent GPU.",
                 "needs": "prod.keys/title.keys and firmware dumped from your own Switch, plus your own game dumps."},
     "xenia": {"name": "Xenia Canary", "download": "https://github.com/xenia-canary/xenia-canary-releases/releases/latest",
@@ -109,11 +109,28 @@ def scan_home(home):
     return sorted(out, key=lambda g: (g["platform"], g["title"].lower()))
 
 
+# Flathub renamed Ryubing: io.github.ryubing.Ryujinx is end-of-life and installing it
+# now lands as app.ryujinx.Ryujinx. Accept either id so an install is recognised.
+FLATPAK_ALT = {"ryubing": ("io.github.ryubing.Ryujinx",)}
+
+
+def flatpak_ids(key):
+    e = EMULATORS[key]
+    return (e["flatpak"],) + tuple(FLATPAK_ALT.get(key, ()))
+
+
+def flatpak_installed_id(home, key):
+    for appid in flatpak_ids(key):
+        if any(os.path.isdir(os.path.join(b, "app", appid)) for b in
+               ("/var/lib/flatpak", os.path.join(home, ".local/share/flatpak"))):
+            return appid
+    return None
+
+
 def installed(home, key):
     e = EMULATORS[key]
     if "flatpak" in e:
-        return any(os.path.isdir(os.path.join(b, "app", e["flatpak"])) for b in
-                   ("/var/lib/flatpak", os.path.join(home, ".local/share/flatpak")))
+        return flatpak_installed_id(home, key) is not None
     if "binary" in e:
         return os.access(e["binary"], os.X_OK)
     if key == "xenia":
@@ -129,7 +146,7 @@ def plan_for(game, home):
     if l == "shadps4":
         return {"argv": ["flatpak", "run", EMULATORS["shadps4"]["flatpak"], "-g", game["path"]], "needs": "shadps4"}
     if l == "ryubing":
-        return {"argv": ["flatpak", "run", EMULATORS["ryubing"]["flatpak"], "--fullscreen", game["path"]], "needs": "ryubing"}
+        return {"argv": ["flatpak", "run", flatpak_installed_id(home, "ryubing") or EMULATORS["ryubing"]["flatpak"], "--fullscreen", game["path"]], "needs": "ryubing"}
     if l == "xenia":
         return {"argv": [os.path.join(home, XENIA_DIR, "xenia_canary"), "--fullscreen", game["path"]], "needs": "xenia"}
     if l == "steam":

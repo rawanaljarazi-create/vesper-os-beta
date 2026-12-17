@@ -555,7 +555,7 @@ class Console:
             "heroic": ["flatpak", "run", "com.heroicgameslauncher.hgl"],
             "lutris": ["flatpak", "run", "net.lutris.Lutris"],
             "shadps4": ["flatpak", "run", "net.shadps4.shadPS4"],
-            "ryubing": ["flatpak", "run", "io.github.ryubing.Ryujinx"],
+            "ryubing": ["flatpak", "run", "app.ryujinx.Ryujinx"],
             "retroarch": ["retroarch", "-f"],
             "plexhtpc": ["flatpak", "run", "tv.plex.PlexHTPC"]}
 
@@ -564,6 +564,13 @@ class Console:
             key = a["app"]
             if key == "xenia":
                 return self.spawn([os.path.join(os.path.expanduser("~"), ".local/share/vesper-console/xenia/xenia_canary")])
+            if key == "ryubing":
+                # Flathub renamed Ryubing; launch whichever id is actually installed
+                home = os.path.expanduser("~")
+                for appid in ("app.ryujinx.Ryujinx", "io.github.ryubing.Ryujinx"):
+                    if any(os.path.isdir(os.path.join(b, "app", appid)) for b in
+                           ("/var/lib/flatpak", os.path.join(home, ".local/share/flatpak"))):
+                        return self.spawn(["flatpak", "run", appid])
             return self.spawn(self.APPS[key])
         plan = core("launch_plan", id=a["id"])
         if not plan.get("installed"):
