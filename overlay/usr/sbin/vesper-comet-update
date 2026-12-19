@@ -224,10 +224,27 @@ boot_setup() { # NEW  — kernel onto the /boot partition, initramfs + GRUB for 
 			|| log "package update failed (see /var/log/vesper-comet-update-apt.log); the image update is still complete"
 		rm -rf "$n"/var/lib/apt/lists/* 2>/dev/null || true
 	fi
-	STEP=boot; status boot 94 "Preparing the new system to start"
-	chroot "$n" /bin/sh -c 'systemd-sysusers >/dev/null 2>&1; systemd-tmpfiles --create >/dev/null 2>&1
-		dpkg --purge --force-depends casper lupin-casper >/dev/null 2>&1 || true
-		update-initramfs -u -k all >/dev/null && update-grub >/dev/null 2>&1'
+	STEP=boot; status boot 94 "Preparing the new system to start (initramfs)"
+	local bootlog=/var/log/vesper-comet-update-boot.log
+	: > "$bootlog"
+	# Run non-interactively with stdin closed and --no-triggers on casper purge so update-initramfs does not run twice.
+	chroot "$n" env DEBIAN_FRONTEND=noninteractive INITRD=No GRUB_DISABLE_OS_PROBER=true /bin/sh -c '
+		systemd-sysusers || true
+		systemd-tmpfiles --create || true
+		dpkg --purge --no-triggers --force-depends casper lupin-casper || true
+	' </dev/null >>"$bootlog" 2>&1 || true
+	local kvers kver
+	kvers=$(ls -1 "$n/lib/modules" 2>/dev/null | sort -V || true)
+	if [ -n "$kvers" ]; then
+		for kver in $kvers; do
+			[ -f "$n/boot/vmlinuz-$kver" ] || continue
+			timeout 300 chroot "$n" env DEBIAN_FRONTEND=noninteractive update-initramfs -u -k "$kver" </dev/null >>"$bootlog" 2>&1 				|| fail "Building the boot image failed for kernel $kver. Details are in $bootlog. Nothing was changed."
+		done
+	else
+		timeout 300 chroot "$n" env DEBIAN_FRONTEND=noninteractive update-initramfs -u -k all </dev/null >>"$bootlog" 2>&1 			|| fail "Building the boot image failed. Details are in $bootlog. Nothing was changed."
+	fi
+	STEP=grub; status grub 96 "Preparing the new system to start (bootloader)"
+	timeout 120 chroot "$n" env DEBIAN_FRONTEND=noninteractive GRUB_DISABLE_OS_PROBER=true update-grub </dev/null >>"$bootlog" 2>&1 		|| fail "Updating the boot menu failed. Details are in $bootlog. Nothing was changed."
 	for d in boot/efi boot run sys proc dev/pts dev; do if mountpoint -q "$n/$d"; then umount -l "$n/$d"; fi; done
 	return 0
 }

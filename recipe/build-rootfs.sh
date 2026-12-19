@@ -45,7 +45,7 @@ configure() {
 	trap 'umount -l "$R/run" "$R/dev/pts" "$R/dev" "$R/sys" "$R/proc" 2>/dev/null || true' RETURN
 	tar -C "$REPO/overlay" --exclude=__pycache__ --exclude="*.pyc" -cf - . | tar -C "$R" -xf - --keep-directory-symlink --no-same-owner
 	chroot "$R" /bin/sh -exc '
-chmod 0755 /usr/bin/vesper-* /usr/sbin/vesper-* /usr/lib/vespercore/vespercore-* /usr/lib/vesper/vesper-* /etc/grub.d/41_vesper-recovery
+chmod 0755 /usr/bin/vesper-* /usr/sbin/vesper-* /usr/lib/vespercore/vespercore-* /usr/lib/vesper/vesper-* /usr/lib/vesper/recovery/vesper-recovery-menu /usr/lib/vesper/recovery/initramfs-tools/hooks/vesper-recovery /usr/lib/vesper/recovery/initramfs-tools/scripts/init-premount/vesper-recovery /etc/grub.d/41_vesper-recovery
 echo vesperos > /etc/hostname
 printf "127.0.0.1 localhost\n127.0.1.1 vesperos\n" > /etc/hosts
 locale-gen en_US.UTF-8
@@ -63,7 +63,8 @@ mkdir -p /etc/plymouth
 printf "[Daemon]\nTheme=vesper\nShowDelay=0\n" > /etc/plymouth/plymouthd.conf
 update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth /usr/share/plymouth/themes/vesper/vesper.plymouth 300
 update-alternatives --set default.plymouth /usr/share/plymouth/themes/vesper/vesper.plymouth
-systemctl enable vespercore.target vesper-snapshot.timer vesper-backup.timer vesper-oobe.service vesper-next-firstboot.service vesper-live-activate.service gdm3
+DEBIAN_FRONTEND=noninteractive pam-auth-update --package --enable fprintd || true
+systemctl enable vespercore.target vesper-snapshot.timer vesper-backup.timer vesper-oobe.service vesper-next-firstboot.service vesper-live-activate.service cups.service avahi-daemon.service cups-browsed.service gdm3
 update-initramfs -u -k all
 apt-get clean
 '

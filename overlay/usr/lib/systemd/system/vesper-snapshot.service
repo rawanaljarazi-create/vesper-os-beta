@@ -5,4 +5,4 @@ After=vespercore-snapshots.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/vesper-core call snapshots create "{\"label\": \"auto\"}"
+ExecStart=/bin/sh -c 'S=$(python3 -c "import json;print(json.load(open("/etc/vesper/settings.json")).get("snapshot-schedule","daily+before-update"))" 2>/dev/null || echo daily+before-update); case "$S" in *daily*) exec /usr/bin/vesper-core call snapshots create "{\"label\": \"auto\"}" ;; *) echo "snapshots: daily schedule disabled ($S)" ;; esac'

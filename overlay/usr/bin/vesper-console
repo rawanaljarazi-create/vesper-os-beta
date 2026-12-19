@@ -800,7 +800,10 @@ class Console:
             raise RuntimeError(p.stderr.strip() or "could not start the update")
         started = time.time()
 
+        ticks = [0]
+
         def poll():
+            ticks[0] += 1
             try:
                 st = os.stat(self.UPD_STATUS)
                 d = json.load(open(self.UPD_STATUS)) if st.st_mtime > t0 else None
@@ -810,6 +813,21 @@ class Console:
                 self.emit("update", d)
                 if d.get("done"):
                     return False
+                # Detect if the updater unit exited unexpectedly without writing done=true
+                if ticks[0] % 5 == 0:
+                    chk = subprocess.run(["systemctl", "is-active", "vesper-comet-update@%s.service" % what],
+                                         capture_output=True, text=True)
+                    if chk.stdout.strip() in ("inactive", "failed", "dead"):
+                        try:
+                            d2 = json.load(open(self.UPD_STATUS))
+                            if d2.get("done"):
+                                self.emit("update", d2)
+                                return False
+                        except (OSError, ValueError):
+                            pass
+                        self.emit("update", {"done": True, "ok": False, "pct": d.get("pct", 0),
+                                             "text": "The updater stopped unexpectedly (see /var/log/vesper-comet-update-boot.log or journalctl -u vesper-comet-update@%s)." % what})
+                        return False
             elif time.time() - started > 60:
                 self.emit("update", {"done": True, "ok": False, "pct": 0,
                                      "text": "The updater did not start (journalctl -u vesper-comet-update@%s)." % what})

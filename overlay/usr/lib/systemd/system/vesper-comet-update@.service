@@ -7,4 +7,3 @@ Type=oneshot
 ExecStart=/usr/sbin/vesper-comet-update %i
 TimeoutStartSec=3h
 Nice=5
-IOSchedulingClass=idle

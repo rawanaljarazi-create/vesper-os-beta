@@ -43,5 +43,10 @@ blur-dash=true
 panel-tint='#0c1117'
 accent='#7dd3fc'
 
+[org/gnome/shell/extensions/gsconnect]
+enabled=true
+show-indicators=true
+discoverable=true
+
 [org/gnome/settings-daemon/plugins/color]
 night-light-enabled=false

@@ -1,0 +1,4 @@
+[VesperGSConnect]
+title=GSConnect / KDE Connect
+description=Phone pairing for VesperOS (files, notifications, clipboard)
+ports=1714:1764/tcp|1714:1764/udp

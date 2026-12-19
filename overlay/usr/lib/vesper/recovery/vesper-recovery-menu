@@ -1,7 +1,9 @@
 #!/bin/sh
 # VesperOS Recovery — runs from the standalone recovery image (busybox sh).
-# Never formats /home. Every destructive choice asks twice.
+# Never formats /home unless you explicitly pick "Wipe and reinstall".
+# Every destructive choice asks twice.
 MNT=/mnt/vroot
+HMNT=/mnt/vhome
 C='\033[38;2;125;211;252m' M='\033[38;2;138;150;163m' N='\033[0m'
 
 say() { printf '%b\n' "$*"; }
@@ -12,7 +14,7 @@ unlock_and_mount() {
 	mkdir -p "$MNT"
 	grep -qs " $MNT " /proc/mounts && return 0
 	dev=$(blkid -L VesperOS 2>/dev/null)
-	if [ -z "$dev" ] && [ -e /dev/disk/by-label/VESPER_ROOT_LUKS ] || blkid -t LABEL=VESPER_ROOT_LUKS >/dev/null 2>&1; then
+	if [ -z "$dev" ] && { [ -e /dev/disk/by-label/VESPER_ROOT_LUKS ] || blkid -t LABEL=VESPER_ROOT_LUKS >/dev/null 2>&1; }; then
 		luks=$(blkid -t LABEL=VESPER_ROOT_LUKS -o device | head -n1)
 		say "$M""Your disk is encrypted. Enter the passphrase to unlock it.$N"
 		cryptsetup open "$luks" vesper-root || return 1
@@ -29,20 +31,41 @@ unlock_and_mount() {
 	ROOTDEV=$dev
 }
 
-rollback() {
-	unlock_and_mount || return
+unlock_home() {
+	mkdir -p "$HMNT"
+	grep -qs " $HMNT " /proc/mounts && { HOMEDIR=$HMNT; return 0; }
+	hdev=$(blkid -L VESPER_HOME 2>/dev/null)
+	if [ -z "$hdev" ] && { [ -e /dev/disk/by-label/VESPER_HOME_LUKS ] || blkid -t LABEL=VESPER_HOME_LUKS >/dev/null 2>&1; }; then
+		hluks=$(blkid -t LABEL=VESPER_HOME_LUKS -o device | head -n1)
+		key="$MNT/@/etc/vesper/home.key"
+		[ "$FSTYPE" != btrfs ] && key="$MNT/etc/vesper/home.key"
+		if [ -f "$key" ] && cryptsetup open --key-file "$key" "$hluks" vesper-home 2>/dev/null; then
+			hdev=/dev/mapper/vesper-home
+		else
+			say "$M""/home is encrypted. Enter your disk passphrase to unlock /home.$N"
+			cryptsetup open "$hluks" vesper-home || return 1
+			hdev=/dev/mapper/vesper-home
+		fi
+	fi
+	if [ -n "$hdev" ]; then
+		mount "$hdev" "$HMNT" && { HOMEDIR=$HMNT; return 0; }
+	fi
+	if [ "$FSTYPE" = btrfs ] && [ -d "$MNT/@/home" ]; then
+		HOMEDIR="$MNT/@/home"; return 0
+	elif [ -d "$MNT/home" ]; then
+		HOMEDIR="$MNT/home"; return 0
+	fi
+	return 1
+}
+
+apply_rollback() {
+	s=$1
 	if [ "$FSTYPE" = btrfs ]; then
-		ls "$MNT/@snapshots" 2>/dev/null || { say "No snapshots."; return; }
-		ask "Snapshot to restore:"; s=$REPLY
-		[ -d "$MNT/@snapshots/$s" ] || { say "No such snapshot."; return; }
-		sure "Replace the system with snapshot $s? (/home is not touched)" || return
+		[ -d "$MNT/@snapshots/$s" ] || { say "No such snapshot: $s"; return 1; }
 		mv "$MNT/@" "$MNT/@broken-$(date +%Y%m%d%H%M%S)" && btrfs subvolume snapshot "$MNT/@snapshots/$s" "$MNT/@" && say "Rolled back to $s."
 	else
-		ls "$MNT/var/lib/vesper/snapshots" 2>/dev/null || { say "No snapshots."; return; }
-		ask "Snapshot to restore:"; s=$REPLY
 		src="$MNT/var/lib/vesper/snapshots/$s"
-		[ -d "$src" ] || { say "No such snapshot."; return; }
-		sure "Restore system files from $s? (/home is not touched)" || return
+		[ -d "$src" ] || { say "No such snapshot: $s"; return 1; }
 		for d in etc usr opt var/lib/dpkg var/lib/apt; do
 			[ -d "$src/$d" ] && rsync -aHAX --delete "$src/$d/" "$MNT/$d/"
 		done
@@ -51,27 +74,82 @@ rollback() {
 	rm -f "$MNT/var/lib/vesper/recovery-request" "$MNT/@/var/lib/vesper/recovery-request" 2>/dev/null
 }
 
+check_pending_request() {
+	unlock_and_mount 2>/dev/null || return 0
+	req="$MNT/var/lib/vesper/recovery-request"
+	[ "$FSTYPE" = btrfs ] && req="$MNT/@/var/lib/vesper/recovery-request"
+	[ -f "$req" ] || return 0
+	act=$(sed -n 's/^action=//p' "$req" | head -n1)
+	snap=$(sed -n 's/^snapshot=//p' "$req" | head -n1)
+	if [ "$act" = rollback ] && [ -n "$snap" ]; then
+		say ""
+		say "$C  Scheduled Recovery Action$N: roll back to snapshot $C$snap$N"
+		if sure "Apply scheduled rollback to $snap now? (/home is not touched)"; then
+			if apply_rollback "$snap"; then
+				ask "Reboot now? [Y/n]:"
+				case "$REPLY" in n|N) ;; *) sync; umount -a 2>/dev/null; reboot -f ;; esac
+			fi
+		else
+			rm -f "$req"
+			say "Pending recovery request cleared."
+		fi
+	fi
+}
+
+rollback() {
+	unlock_and_mount || return
+	if [ "$FSTYPE" = btrfs ]; then
+		ls "$MNT/@snapshots" 2>/dev/null || { say "No snapshots."; return; }
+		ask "Snapshot to restore:"; s=$REPLY
+		[ -d "$MNT/@snapshots/$s" ] || { say "No such snapshot."; return; }
+		sure "Replace the system with snapshot $s? (/home is not touched)" || return
+		apply_rollback "$s"
+	else
+		ls "$MNT/var/lib/vesper/snapshots" 2>/dev/null || { say "No snapshots."; return; }
+		ask "Snapshot to restore:"; s=$REPLY
+		[ -d "$MNT/var/lib/vesper/snapshots/$s" ] || { say "No such snapshot."; return; }
+		sure "Restore system files from $s? (/home is not touched)" || return
+		apply_rollback "$s"
+	fi
+}
+
 repair_boot() {
 	unlock_and_mount || return
-	r=$MNT; [ "$FSTYPE" = btrfs ] && { umount "$MNT"; mount -o subvol=@ "$ROOTDEV" "$MNT"; }
-	mount LABEL=VESPER_BOOT "$r/boot" 2>/dev/null
-	mount LABEL=VESPEREFI "$r/boot/efi" 2>/dev/null
-	for d in dev proc sys; do mount --bind /$d "$r/$d"; done
-	if [ -d /sys/firmware/efi ]; then
-		chroot "$r" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=VesperOS
+	r=$MNT
+	if [ "$FSTYPE" = btrfs ]; then
+		umount "$MNT"
+		mount -o subvol=@ "$ROOTDEV" "$MNT"
 	fi
-	chroot "$r" update-initramfs -u -k all
-	chroot "$r" update-grub && say "Boot repaired."
-	for d in sys proc dev; do umount "$r/$d"; done
+	mount LABEL=VESPER_BOOT "$r/boot" 2>/dev/null || true
+	mount LABEL=VESPEREFI "$r/boot/efi" 2>/dev/null || true
+	for d in dev proc sys run; do mkdir -p "$r/$d"; mount --bind /$d "$r/$d" 2>/dev/null || true; done
+	bootid=VesperOS
+	if [ -f "$r/etc/comet-release" ]; then
+		bootid=$(sed -n 's/^BRAND=//p' "$r/etc/comet-release" | head -n1)
+		[ -n "$bootid" ] || bootid=Comet
+	fi
+	if [ -d /sys/firmware/efi ]; then
+		chroot "$r" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id="$bootid" --recheck
+		chroot "$r" grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --recheck 2>/dev/null || true
+	else
+		pk=$(lsblk -no PKNAME "$ROOTDEV" 2>/dev/null | head -n1)
+		[ -n "$pk" ] && chroot "$r" grub-install --target=i386-pc "/dev/$pk"
+	fi
+	chroot "$r" env DEBIAN_FRONTEND=noninteractive GRUB_DISABLE_OS_PROBER=true /bin/sh -c 'update-initramfs -u -k all && update-grub' && say "Boot repaired."
+	for d in run sys proc dev; do umount -l "$r/$d" 2>/dev/null || true; done
+	umount "$r/boot/efi" "$r/boot" 2>/dev/null || true
+	if [ "$FSTYPE" = btrfs ]; then
+		umount "$MNT" 2>/dev/null || true
+		mount -o subvolid=5 "$ROOTDEV" "$MNT" 2>/dev/null || true
+	fi
 }
 
 reset_desktop() {
 	unlock_and_mount || return
-	h=$MNT/home; [ "$FSTYPE" = btrfs ] && mount LABEL=VESPER_HOME "$MNT/@/home" 2>/dev/null && h=$MNT/@/home
-	mount | grep -q " $h " || mount LABEL=VESPER_HOME "$h" 2>/dev/null
+	unlock_home || { say "Could not mount /home."; return; }
 	sure "Reset desktop settings for every user? Files are kept; old settings move to ~/.config/vesper-reset-*" || return
 	stamp=$(date +%Y%m%d%H%M%S)
-	for u in "$h"/*/; do
+	for u in "$HOMEDIR"/*/; do
 		[ -d "$u/.config" ] || continue
 		mkdir -p "$u/.config/vesper-reset-$stamp"
 		for c in dconf gnome-shell gtk-3.0 gtk-4.0 monitors.xml autostart; do
@@ -82,22 +160,66 @@ reset_desktop() {
 	say "Desktop settings reset. Your files were not touched."
 }
 
-reinstall() {
-	say "$M""Reinstall replaces the system and keeps /home (the installer's keep-home mode).$N"
-	say "$M""Plug in a VesperOS NEXT USB of the version you want, or put its filesystem.squashfs in /recovery/images/.$N"
-	img=$(ls /recovery-media/images/*.squashfs 2>/dev/null | tail -n1)
-	unlock_and_mount || return
+find_recovery_image() {
+	img=$(ls /recovery-media/images/*.squashfs 2>/dev/null | sort | tail -n1)
 	if [ -z "$img" ]; then
-		mkdir -p /recovery-media; mount LABEL=VESPER_RECOVERY /recovery-media 2>/dev/null
+		mkdir -p /recovery-media
+		mount LABEL=VESPER_RECOVERY /recovery-media 2>/dev/null || true
 		img=$(ls /recovery-media/images/*.squashfs 2>/dev/null | sort | tail -n1)
 	fi
+	if [ -z "$img" ]; then
+		# Also check plugged-in VesperOS/Comet live USB
+		for udev in $(blkid -o device 2>/dev/null); do
+			mkdir -p /usb-media
+			if mount -o ro "$udev" /usb-media 2>/dev/null; then
+				if [ -f /usb-media/casper/filesystem.squashfs ]; then
+					img=/usb-media/casper/filesystem.squashfs
+					break
+				fi
+				umount /usb-media 2>/dev/null || true
+			fi
+		done
+	fi
+	printf '%s' "$img"
+}
+
+reinstall() {
+	say "$M""Reinstall replaces the system and keeps /home.$N"
+	say "$M""Plug in a VesperOS NEXT USB or put filesystem.squashfs in /recovery/images/.$N"
+	unlock_and_mount || return
+	img=$(find_recovery_image)
 	[ -n "$img" ] || { say "No image found. Boot the VesperOS NEXT USB and pick Upgrade / Keep /home."; return; }
 	say "Image: $img"
 	sure "Reinstall the system from it, keeping /home?" || return
 	r=$MNT; [ "$FSTYPE" = btrfs ] && r=$MNT/@
-	for e in "$r"/*; do case "$e" in */home|*/lost+found|*/recovery|*/boot) ;; *) rm -rf "$e" ;; esac; done
+	for e in "$r"/*; do case "$e" in */home|*/lost+found|*/recovery|*/boot|*/.snapshots) ;; *) rm -rf "$e" ;; esac; done
 	unsquashfs -f -d "$r" "$img" && say "Reinstalled. Choose 'Repair boot' next."
 }
+
+wipe_reinstall() {
+	say "$M""Wipe and reinstall replaces the entire system AND erases /home.$N"
+	unlock_and_mount || return
+	img=$(find_recovery_image)
+	[ -n "$img" ] || { say "No image found. Plug in a VesperOS NEXT USB or put filesystem.squashfs in /recovery/images/."; return; }
+	say "Image: $img"
+	sure "ERASE ALL USER DATA IN /home AND REINSTALL?" || return
+	sure "Second confirmation: wipe /home and reinstall from $img?" || return
+	if unlock_home 2>/dev/null; then
+		for e in "$HOMEDIR"/* "$HOMEDIR"/.[!.]* "$HOMEDIR"/..?*; do
+			[ -e "$e" ] || continue
+			case "$e" in */lost+found) ;; *) rm -rf "$e" ;; esac
+		done
+	fi
+	r=$MNT; [ "$FSTYPE" = btrfs ] && r=$MNT/@
+	for e in "$r"/*; do case "$e" in */home|*/lost+found|*/recovery|*/boot|*/.snapshots) ;; *) rm -rf "$e" ;; esac; done
+	unsquashfs -f -d "$r" "$img" && {
+		mkdir -p "$r/var/lib/vesper"
+		touch "$r/var/lib/vesper/oobe-pending"
+		say "Wiped and reinstalled. Choose 'Repair boot' next."
+	}
+}
+
+check_pending_request
 
 while true; do
 	say ""
@@ -106,15 +228,17 @@ while true; do
 	say "  2) Repair boot (GRUB + initramfs)"
 	say "  3) Reset desktop settings, keep files"
 	say "  4) Reinstall a version, keep /home"
-	say "  5) Shell"
-	say "  6) Reboot"
+	say "  5) Wipe and reinstall (erases /home)"
+	say "  6) Shell"
+	say "  7) Reboot"
 	ask "Choose:"
 	case "$REPLY" in
 		1) rollback ;;
 		2) repair_boot ;;
 		3) reset_desktop ;;
 		4) reinstall ;;
-		5) /bin/sh ;;
-		6) sync; umount -a 2>/dev/null; reboot -f ;;
+		5) wipe_reinstall ;;
+		6) /bin/sh ;;
+		7) sync; umount -a 2>/dev/null; reboot -f ;;
 	esac
 done

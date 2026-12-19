@@ -14,7 +14,7 @@ REPO=$(dirname "$HERE")
 WORK=${1:?usage: $0 WORKDIR OUT.iso}
 COMP=${VESPER_SQUASH_COMP:-zstd}
 BRAND=${BRAND:-Comet}
-VERSION=${VERSION:-1.0.0-alpha8}
+VERSION=${VERSION:-1.0.0-alpha9}
 LABEL=${LABEL:-COMET}
 SLUG=${SLUG:-comet}
 TESTSFX=""; [ "${COMET_TEST:-0}" = 1 ] && TESTSFX="-test"
@@ -43,9 +43,10 @@ COMET_FONT="$ROOT/usr/share/fonts/opentype/inter/Inter-ExtraBold.otf" python3 "$
 tar -C "$REPO/overlay-comet" -cf - . | tar -C "$ROOT" -xf - --keep-directory-symlink --no-same-owner
 sed -i "s/^export USERFULLNAME=.*/export USERFULLNAME=\"$BRAND Player\"/; s/^export FLAVOUR=.*/export FLAVOUR=$BRAND/" "$ROOT"/etc/casper.conf
 chroot "$ROOT" /bin/sh -exc '
-chmod 0755 /usr/bin/vesper-* /usr/sbin/vesper-* /usr/lib/vespercore/vespercore-* /usr/lib/vesper/vesper-*
+chmod 0755 /usr/bin/vesper-* /usr/sbin/vesper-* /usr/lib/vespercore/vespercore-* /usr/lib/vesper/vesper-* /usr/lib/vesper/recovery/vesper-recovery-menu /usr/lib/vesper/recovery/initramfs-tools/hooks/vesper-recovery /usr/lib/vesper/recovery/initramfs-tools/scripts/init-premount/vesper-recovery /etc/grub.d/41_vesper-recovery
+DEBIAN_FRONTEND=noninteractive pam-auth-update --package --enable fprintd || true
 systemd-tmpfiles --create >/dev/null 2>&1 || true
-systemctl enable vespercore-games.service vesper-session-activate.service
+systemctl enable vespercore-games.service vesper-session-activate.service cups.service avahi-daemon.service cups-browsed.service
 udevadm hwdb --update >/dev/null 2>&1 || true
 printf "[Daemon]\nTheme=comet\nShowDelay=0\n" > /etc/plymouth/plymouthd.conf
 update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth /usr/share/plymouth/themes/comet/comet.plymouth 400

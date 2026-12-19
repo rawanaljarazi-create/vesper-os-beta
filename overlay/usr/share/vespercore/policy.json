@@ -24,7 +24,8 @@
         "list": "snapshots.read",
         "create": "snapshots.write",
         "delete": "snapshots.admin",
-        "rollback": "snapshots.admin"
+        "rollback": "snapshots.admin",
+        "prune": "snapshots.admin"
       }
     },
     "backups": {
@@ -32,7 +33,9 @@
       "methods": {
         "status": "backups.read",
         "configure": "backups.admin",
-        "run": "backups.write"
+        "run": "backups.write",
+        "list": "backups.read",
+        "restore": "backups.admin"
       }
     },
     "pairing": {

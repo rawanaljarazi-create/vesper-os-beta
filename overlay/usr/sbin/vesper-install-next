@@ -21,11 +21,11 @@
 #            /var/lib/machines (containers) and /var/lib/flatpak are kept by rename.
 set -euo pipefail
 
-VERSION="5.0.0-alpha2"
+VERSION="5.0.0-alpha3"
 ROOTFS_DEFAULT=/cdrom/casper/filesystem.squashfs
 [ -e "$ROOTFS_DEFAULT" ] || ROOTFS_DEFAULT=/run/live/medium/casper/filesystem.squashfs
 MNT=/mnt/vesper-target
-MODE="" DISK="" ROOT_DEV="" TARGET="" ROOTFS="" ENCRYPT=0 ROOT_SIZE=48G YES=0 DRY=0 FORCE=0
+MODE="" DISK="" ROOT_DEV="" TARGET="" ROOTFS="" ENCRYPT=0 PASSPHRASE_FILE="" ROOT_SIZE=48G YES=0 DRY=0 FORCE=0
 STATUS_FILE=${VESPER_INSTALL_STATUS:-}
 BOOTID=VesperOS
 BRAND=VesperOS
@@ -54,6 +54,7 @@ parse() {
 			--rootfs) ROOTFS=$2; shift ;;
 			--root-size) ROOT_SIZE=$2; shift ;;
 			--encrypt) ENCRYPT=1 ;;
+			--passphrase-file) PASSPHRASE_FILE=$2; shift ;;
 			--yes|-y) YES=1 ;;
 			--dry-run) DRY=1 ;;
 			--force) FORCE=1 ;;
@@ -129,8 +130,9 @@ unlive_files() { # R
 	if [ -f "$r/etc/default/grub" ]; then
 		run sed -i -E 's/\bboot=casper\b//g; s/\s+---//' "$r/etc/default/grub"
 		grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' "$r/etc/default/grub" || echo 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"' >> "$r/etc/default/grub"
+		grep -q '^GRUB_GFXPAYLOAD_LINUX=' "$r/etc/default/grub" || echo 'GRUB_GFXPAYLOAD_LINUX=keep' >> "$r/etc/default/grub"
 	else
-		run sh -c "printf 'GRUB_DISTRIBUTOR=VesperOS\nGRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\"\nGRUB_TIMEOUT=5\n' > '$r/etc/default/grub'"
+		run sh -c "printf 'GRUB_DISTRIBUTOR=VesperOS\nGRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\"\nGRUB_GFXPAYLOAD_LINUX=keep\nGRUB_TIMEOUT=5\n' > '$r/etc/default/grub'"
 	fi
 }
 
@@ -411,9 +413,19 @@ finish_install() { # MNT ROOTDEV HOMEDEV BOOT ESP ROOT_PART HOME_PART
 		echo "LABEL=VESPER_RECOVERY /recovery ext4 ro,noauto 0 0"
 	} > "$mnt/etc/fstab"
 	if [ "$ENCRYPT" -eq 1 ]; then
+		# Store a 4096-bit keyfile inside the encrypted rootfs so /home unlocks automatically after one Plymouth passphrase prompt.
+		mkdir -p "$mnt/etc/vesper" "$mnt/etc/cryptsetup-initramfs"
+		dd if=/dev/urandom of="$mnt/etc/vesper/home.key" bs=512 count=1 status=none
+		chmod 0400 "$mnt/etc/vesper/home.key"
+		if [ -n "$PASSPHRASE_FILE" ]; then
+			cryptsetup luksAddKey --key-file "$PASSPHRASE_FILE" "$home" "$mnt/etc/vesper/home.key"
+		else
+			cryptsetup luksAddKey "$home" "$mnt/etc/vesper/home.key"
+		fi
+		echo "CRYPTSETUP=y" > "$mnt/etc/cryptsetup-initramfs/conf-hook"
 		{
 			echo "vesper-root UUID=$(blkid -s UUID -o value "$root") none luks,discard"
-			echo "vesper-home UUID=$(blkid -s UUID -o value "$home") none luks,discard"
+			echo "vesper-home UUID=$(blkid -s UUID -o value "$home") /etc/vesper/home.key luks,discard"
 		} > "$mnt/etc/crypttab"
 	fi
 	unlive_files "$mnt"
@@ -451,10 +463,18 @@ fresh() {
 	run udevadm settle
 	rootdev=$root homedev=$home
 	if [ "$ENCRYPT" -eq 1 ]; then
-		run cryptsetup luksFormat --type luks2 --label VESPER_ROOT_LUKS "$root"
-		run cryptsetup open "$root" vesper-root
-		run cryptsetup luksFormat --type luks2 --label VESPER_HOME_LUKS "$home"
-		run cryptsetup open "$home" vesper-home
+		if [ -n "$PASSPHRASE_FILE" ]; then
+			[ -f "$PASSPHRASE_FILE" ] || die "--passphrase-file $PASSPHRASE_FILE does not exist"
+			run cryptsetup luksFormat --batch-mode --type luks2 --label VESPER_ROOT_LUKS --key-file "$PASSPHRASE_FILE" "$root"
+			run cryptsetup open --key-file "$PASSPHRASE_FILE" "$root" vesper-root
+			run cryptsetup luksFormat --batch-mode --type luks2 --label VESPER_HOME_LUKS --key-file "$PASSPHRASE_FILE" "$home"
+			run cryptsetup open --key-file "$PASSPHRASE_FILE" "$home" vesper-home
+		else
+			run cryptsetup luksFormat --type luks2 --label VESPER_ROOT_LUKS "$root"
+			run cryptsetup open "$root" vesper-root
+			run cryptsetup luksFormat --type luks2 --label VESPER_HOME_LUKS "$home"
+			run cryptsetup open "$home" vesper-home
+		fi
 		rootdev=/dev/mapper/vesper-root homedev=/dev/mapper/vesper-home
 	fi
 	progress 10 "Formatting"

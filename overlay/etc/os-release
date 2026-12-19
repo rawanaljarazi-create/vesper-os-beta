@@ -1,9 +1,9 @@
 NAME="VesperOS"
-PRETTY_NAME="VesperOS 5.0.0 Alpha 2 (NEXT)"
+PRETTY_NAME="VesperOS 5.0.0 Alpha 3 (NEXT)"
 ID=vesperos
 ID_LIKE="ubuntu debian"
-VERSION="5.0.0-alpha2 (NEXT)"
-VERSION_ID="5.0.0-alpha2"
+VERSION="5.0.0-alpha3 (NEXT)"
+VERSION_ID="5.0.0-alpha3"
 VERSION_CODENAME=next
 UBUNTU_CODENAME=resolute
 VESPER_BASE=ubuntu
