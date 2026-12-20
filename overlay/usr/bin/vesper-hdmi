@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""vesper-hdmi - HDMI / DisplayPort support for Comet (video + audio), Game Mode and Desktop Mode.
+
+External displays are HDMI-* and DP-* connectors (DP-* includes USB-C DisplayPort Alt Mode).
+Built-in panels are eDP-*, LVDS-* and DSI-*.
+
+  vesper-hdmi watch                 background watcher: reacts to hotplug (started by the session)
+  vesper-hdmi apply                 apply the saved display + audio choice once
+  vesper-hdmi status                show connectors, outputs, sinks and the saved choices
+  vesper-hdmi display auto|external|internal
+  vesper-hdmi audio auto|external|internal
+
+Display modes: auto = external TV/monitor when one is connected, else the built-in panel;
+external = TV/monitor only; internal = built-in panel only. The built-in panel is always
+brought back when the external display is unplugged, so the screen never stays black.
+Audio modes: auto = external digital audio (HDMI/DP) when connected, else speakers/headphones.
+Choices are saved in ~/.config/vesper-console/hdmi.json.
+Only tools in the Comet image are used: vesper-wlr-outputs (cage), gdctl (GNOME), wpctl, pw-dump.
+"""
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+CONF_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "vesper-console")
+CONF = os.path.join(CONF_DIR, "hdmi.json")
+STATE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "vesper-hdmi.state")
+WLR = "/usr/lib/vesper/vesper-wlr-outputs"
+DISPLAY_MODES = ("external", "mirror", "internal")  # "auto" (older drafts) == external
+AUDIO_MODES = ("auto", "external", "internal")
+
+
+def log(*a):
+    print("vesper-hdmi:", *a, file=sys.stderr, flush=True)
+
+
+def run(cmd, timeout=10):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, p.stdout, p.stderr
+    except Exception as e:  # missing binary, timeout
+        return 127, "", str(e)
+
+
+def load():
+    s = {"display": "external", "audio": "auto"}
+    try:
+        s.update(json.load(open(CONF)))
+    except Exception:
+        pass
+    if s["display"] not in DISPLAY_MODES:
+        s["display"] = "external"
+    if s["audio"] not in AUDIO_MODES:
+        s["audio"] = "auto"
+    return s
+
+
+def save(s):
+    os.makedirs(CONF_DIR, exist_ok=True)
+    tmp = CONF + ".tmp"
+    json.dump(s, open(tmp, "w"))
+    os.replace(tmp, CONF)
+
+
+# ------------------------------------------------------------------ connectors (DRM sysfs)
+def is_internal(name):
+    return name.startswith(("eDP", "LVDS", "DSI"))
+
+
+def is_external(name):
+    return name.startswith("HDMI") or (name.startswith("DP-") or name == "DP")
+
+
+def connectors():
+    """{connector name: connected?} from /sys/class/drm, e.g. {'eDP-1': True, 'HDMI-A-1': False}"""
+    out = {}
+    for p in glob.glob("/sys/class/drm/card*-*"):
+        name = os.path.basename(p).split("-", 1)[1]
+        try:
+            out[name] = open(os.path.join(p, "status")).read().strip() == "connected"
+        except OSError:
+            pass
+    return out
+
+
+# ------------------------------------------------------------------ session / compositor
+def find_wayland():
+    """Find the running compositor's Wayland socket if WAYLAND_DISPLAY is not set."""
+    if os.environ.get("WAYLAND_DISPLAY"):
+        return os.environ["WAYLAND_DISPLAY"]
+    rt = os.environ.get("XDG_RUNTIME_DIR")
+    if not rt:
+        return None
+    socks = [s for s in glob.glob(os.path.join(rt, "wayland-*")) if not s.endswith(".lock")]
+    socks.sort(key=lambda s: os.path.getmtime(s), reverse=True)
+    return os.path.basename(socks[0]) if socks else None
+
+
+def compositor():
+    desk = os.environ.get("XDG_CURRENT_DESKTOP", "") + " " + os.environ.get("XDG_SESSION_DESKTOP", "")
+    if "VesperConsole" in desk:
+        return "cage"
+    if "GNOME" in desk.upper():
+        return "gnome"
+    rc, out, _ = run(["pgrep", "-x", "-u", str(os.getuid()), "cage"])
+    if rc == 0:
+        return "cage"
+    rc, out, _ = run(["pgrep", "-x", "-u", str(os.getuid()), "gnome-shell"])
+    return "gnome" if rc == 0 else "unknown"
+
+
+def choose(mode, internal, external):
+    """Return (outputs to turn on, outputs to turn off) given available internal/external names."""
+    if mode == "internal" and internal:
+        on = internal
+    elif external:            # auto or external, with an external display connected
+        on = external
+    else:                     # nothing external (or external unplugged): fall back to built-in
+        on = internal or external
+    if not on:                # desktop PC with only external connectors: keep whatever is there
+        on = internal + external
+    off = [o for o in internal + external if o not in on]
+    return on, off
+
+
+def apply_display_cage(mode, conn):
+    env = dict(os.environ)
+    wd = find_wayland()
+    if wd:
+        env["WAYLAND_DISPLAY"] = wd
+    try:
+        p = subprocess.run([WLR, "list"], capture_output=True, text=True, timeout=10, env=env)
+    except Exception as e:
+        return False, str(e)
+    if p.returncode != 0:
+        return False, p.stderr.strip()
+    heads = {}
+    for line in p.stdout.splitlines():
+        f = line.split("\t")
+        if len(f) >= 2:
+            heads[f[0]] = f[1] == "enabled"
+    internal = sorted(n for n in heads if is_internal(n))
+    external = sorted(n for n in heads if is_external(n) and conn.get(n, True))
+    mirror = mode == "mirror" and bool(external) and bool(internal)
+    if mirror:
+        on, off = internal + external, []
+    else:
+        on, off = choose("internal" if mode == "internal" else "external", internal, external)
+    # heads the compositor knows but that are not internal/external (e.g. VGA) are left alone
+    want = {n: True for n in on}
+    want.update({n: False for n in off})
+    state_ok = all(heads.get(n) == v for n, v in want.items())
+    key = (tuple(sorted(want.items())), mirror)
+    if state_ok and LAST_LAYOUT[0] == key:
+        return True, "unchanged"
+    args = [WLR, "apply"] + (["--mirror"] if mirror else []) + ["%s=on" % n for n in on] + ["%s=off" % n for n in off]
+    if len(args) == 2 or (mirror and len(on) < 2):
+        return True, "nothing to do"
+    p = subprocess.run(args, capture_output=True, text=True, timeout=10, env=env)
+    if p.returncode == 0:
+        LAST_LAYOUT[0] = key
+    return p.returncode == 0, (p.stderr.strip() or " ".join(args[2:]))
+
+
+LAST_LAYOUT = [None]
+
+
+def gnome_connectors(text):
+    """connector names from `gdctl show` (tree-drawn lines like '├── Monitor HDMI-1 (DELL ...)')"""
+    return re.findall(r"Monitor\s+((?:eDP|LVDS|DSI|HDMI|DP|VGA|DVI)[^\s(]*)", text)
+
+
+def apply_display_gnome(mode, conn):
+    # Desktop Mode: GNOME already moves windows to a newly plugged HDMI/DP screen and back.
+    # Only a manual "TV/monitor only" or "Built-in only" choice is enforced here.
+    if not shutil.which("gdctl"):
+        return True, "gnome handles auto"
+    rc, out, err = run(["gdctl", "show"])
+    if rc != 0:
+        return False, err.strip()
+    head, _, logical = out.partition("Logical monitors:")
+    names = gnome_connectors(head)
+    internal = sorted(n for n in names if is_internal(n))
+    external = sorted(n for n in names if is_external(n))
+    if mode == "mirror" and internal and external:
+        args = ["gdctl", "set", "--logical-monitor", "--primary"]
+        for n in internal + external:
+            args += ["--monitor", n]
+        rc, out, err = run(args)
+        return rc == 0, err.strip() or "mirror " + " ".join(internal + external)
+    on, off = choose("internal" if mode == "internal" else "external", internal, external)
+    if not on:
+        return False, "no monitors"
+    active = set(n for n in re.findall(r"^\W*((?:eDP|LVDS|DSI|HDMI|DP|VGA|DVI)[^\s(]*)", logical, re.M)
+                 if not n.startswith("Monitor"))
+    if active == set(on):
+        return True, "unchanged"
+    args = ["gdctl", "set", "--logical-monitor", "--primary", "--monitor", on[0]]
+    for n in on[1:]:
+        args += ["--logical-monitor", "--monitor", n, "--right-of", on[0]]
+    rc, out, err = run(args)
+    return rc == 0, err.strip() or " ".join(on)
+
+
+# ------------------------------------------------------------------ audio (PipeWire / WirePlumber)
+def pw_dump():
+    rc, out, _ = run(["pw-dump"], timeout=15)
+    try:
+        return json.loads(out) if rc == 0 else []
+    except ValueError:
+        return []
+
+
+def audio_objects():
+    """Return (sinks, devices). sinks: [{id, name, desc, device}], devices: {id: {...}}"""
+    sinks, devices = [], {}
+    for o in pw_dump():
+        info = o.get("info") or {}
+        props = info.get("props") or {}
+        if o.get("type") == "PipeWire:Interface:Node" and props.get("media.class") == "Audio/Sink":
+            sinks.append({"id": o["id"], "name": props.get("node.name", ""),
+                          "desc": props.get("node.description", ""), "device": props.get("device.id")})
+        elif o.get("type") == "PipeWire:Interface:Device" and "alsa" in str(props.get("device.api", "alsa")):
+            params = info.get("params") or {}
+            devices[o["id"]] = {"profiles": params.get("EnumProfile") or [],
+                                "current": (params.get("Profile") or [{}])[0].get("index")}
+    return sinks, devices
+
+
+EXT_RE = re.compile(r"hdmi|displayport|\bdp\b|\[dp", re.I)
+
+
+def sink_is_external(s):
+    return bool(re.search(r"hdmi|displayport", s["name"], re.I)) or bool(EXT_RE.search(s["desc"]))
+
+
+def sink_is_internal(s):
+    n = (s["name"] + " " + s["desc"]).lower()
+    return not sink_is_external(s) and "bluez" not in n and "auto_null" not in n
+
+
+def profile_is_external(p):
+    n = (p.get("name", "") + " " + p.get("description", "")).lower()
+    return ("hdmi" in n or "displayport" in n) and "output" in n and p.get("available", "yes") != "no"
+
+
+def default_sink_name():
+    rc, out, _ = run(["wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"])
+    m = re.search(r'node\.name = "([^"]+)"', out)
+    return m.group(1) if rc == 0 and m else None
+
+
+def set_default_sink(s):
+    if default_sink_name() == s["name"]:
+        return True
+    rc, _, err = run(["wpctl", "set-default", str(s["id"])])
+    log("audio ->", s["desc"] or s["name"]) if rc == 0 else log("set-default failed:", err.strip())
+    return rc == 0
+
+
+def apply_audio(mode, conn):
+    sinks, devices = audio_objects()
+    if not sinks and not devices:
+        return False
+    ext_connected = any(v and is_external(k) for k, v in conn.items())
+    disp = load()["display"]
+    if disp == "internal":
+        mode = "internal" if mode == "auto" else mode
+    ext_sinks = [s for s in sinks if sink_is_external(s)]
+    int_sinks = [s for s in sinks if sink_is_internal(s)]
+    want_ext = ext_connected and mode in ("auto", "external")
+    if want_ext and not ext_sinks:
+        # The card is probably on its analog profile: switch it to an HDMI/DP profile so the sink appears.
+        for did, d in devices.items():
+            cur = d["current"]
+            cands = [p for p in d["profiles"] if profile_is_external(p)]
+            if not cands or any(p.get("index") == cur for p in cands):
+                continue
+            cands.sort(key=lambda p: p.get("priority", 0), reverse=True)
+            rc, _, err = run(["wpctl", "set-profile", str(did), str(cands[0]["index"])])
+            log("card profile ->", cands[0].get("name")) if rc == 0 else log("set-profile failed:", err.strip())
+            time.sleep(1.0)
+            sinks, devices = audio_objects()
+            ext_sinks = [s for s in sinks if sink_is_external(s)]
+            int_sinks = [s for s in sinks if sink_is_internal(s)]
+            break
+    if want_ext and ext_sinks:
+        # prefer the sink whose name matches a connected connector type is not exposed; take the first
+        return set_default_sink(ext_sinks[0])
+    if not int_sinks:
+        for did, d in devices.items():
+            cands = [p for p in d["profiles"] if "output" in p.get("name", "") and not profile_is_external(p)
+                     and "analog" in p.get("name", "") and p.get("available", "yes") != "no"]
+            if cands and not any(p.get("index") == d["current"] for p in cands):
+                cands.sort(key=lambda p: p.get("priority", 0), reverse=True)
+                run(["wpctl", "set-profile", str(did), str(cands[0]["index"])])
+                time.sleep(1.0)
+                sinks, devices = audio_objects()
+                int_sinks = [x for x in sinks if sink_is_internal(x)]
+            break
+    if int_sinks:
+        cur = default_sink_name()
+        # speakers/headphones: if the current default is already an internal sink, leave the user's choice
+        if cur and any(s["name"] == cur for s in int_sinks):
+            return True
+        return set_default_sink(int_sinks[0])
+    return False
+
+
+# ------------------------------------------------------------------ main
+def apply_all(verbose=False):
+    s = load()
+    conn = connectors()
+    comp = compositor()
+    ok, msg = True, ""
+    if comp == "cage":
+        ok, msg = apply_display_cage(s["display"], conn)
+    elif comp == "gnome":
+        ok, msg = apply_display_gnome(s["display"], conn)
+    a = apply_audio(s["audio"], conn)
+    if verbose:
+        print(json.dumps({"compositor": comp, "display": s["display"], "audio": s["audio"],
+                          "connectors": conn, "display_result": msg, "audio_ok": a}, indent=1))
+    elif msg and msg != "unchanged":
+        log("display:", msg)
+    return ok
+
+
+def watch():
+    import fcntl
+    lock = open(os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "vesper-hdmi.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return  # already running for this user
+    last = None
+    pending = 0
+    time.sleep(2)  # let the compositor and WirePlumber settle
+    while True:
+        conn = connectors()
+        try:
+            mt = os.path.getmtime(CONF)
+        except OSError:
+            mt = 0
+        key = (tuple(sorted(conn.items())), mt)
+        if key != last:
+            last = key
+            pending = 3  # re-apply a few times: sinks/heads can appear a moment after the hotplug
+        if pending:
+            apply_all()
+            pending -= 1
+        time.sleep(1.5)
+
+
+def status():
+    s = load()
+    conn = connectors()
+    sinks, devices = audio_objects()
+    print("choices:", json.dumps(s))
+    print("compositor:", compositor())
+    print("connectors:", ", ".join("%s=%s" % (k, "connected" if v else "disconnected") for k, v in sorted(conn.items())))
+    if compositor() == "cage":
+        env = dict(os.environ)
+        wd = find_wayland()
+        if wd:
+            env["WAYLAND_DISPLAY"] = wd
+        p = subprocess.run([WLR, "list"], capture_output=True, text=True, env=env)
+        print("outputs:\n" + (p.stdout or p.stderr).rstrip())
+    print("default sink:", default_sink_name())
+    for x in sinks:
+        print("sink %d: %s (%s)%s" % (x["id"], x["name"], x["desc"], " [external]" if sink_is_external(x) else ""))
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "status"
+    if cmd == "watch":
+        watch()
+    elif cmd == "apply":
+        apply_all(verbose=True)
+    elif cmd == "status":
+        status()
+    elif cmd in ("display", "audio") and len(argv) > 2:
+        modes = DISPLAY_MODES if cmd == "display" else AUDIO_MODES
+        if argv[2] not in modes:
+            print("usage: vesper-hdmi %s %s" % (cmd, "|".join(modes)))
+            return 1
+        s = load()
+        s[cmd] = argv[2]
+        save(s)
+        apply_all(verbose=True)
+    else:
+        print(__doc__)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

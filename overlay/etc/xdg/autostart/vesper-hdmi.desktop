@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Comet HDMI / DisplayPort watcher
+Comment=Switches audio to HDMI/DP when a TV or monitor is connected
+Exec=/usr/bin/vesper-hdmi watch
+NoDisplay=true
+OnlyShowIn=GNOME;

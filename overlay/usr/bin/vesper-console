@@ -399,7 +399,8 @@ class Console:
     def handle(self, op, a):
         if op == "hello":
             return {"settings": self.s, "user": os.environ.get("USER", ""), "audio": self.audio.state(),
-                    "live": self.is_live(), "version": self.comet_version()}
+                    "live": self.is_live(), "version": self.comet_version(),
+                    "hdmi": self.hdmi_state()}
         if op == "sfx":
             self.GLib.idle_add(lambda: self.audio.play(a.get("name", "")) and False)
             return True
@@ -451,7 +452,49 @@ class Console:
             return True
         if op == "audio_state":
             return self.audio.state()
+        if op == "hdmi_get":
+            return self.hdmi_state()
+        if op == "hdmi_set":
+            return self.hdmi_set(a)
         raise RuntimeError("unknown op " + op)
+
+    # -- HDMI / DisplayPort output choice (vesper-hdmi watcher applies it)
+    def hdmi_conf(self):
+        return os.path.join(CONF, "hdmi.json")
+
+    def hdmi_state(self):
+        st = {"display": "external", "audio": "auto"}
+        try:
+            st.update(json.load(open(self.hdmi_conf())))
+        except Exception:
+            pass
+        ext, internal = [], []
+        for p in glob.glob("/sys/class/drm/card*-*"):
+            name = os.path.basename(p).split("-", 1)[1]
+            try:
+                if open(os.path.join(p, "status")).read().strip() != "connected":
+                    continue
+            except OSError:
+                continue
+            if name.startswith(("HDMI", "DP-")):
+                ext.append(name)
+            elif name.startswith(("eDP", "LVDS", "DSI")):
+                internal.append(name)
+        st["external"] = sorted(ext)
+        st["internal"] = sorted(internal)
+        return st
+
+    def hdmi_set(self, a):
+        st = self.hdmi_state()
+        for k in ("display", "audio"):
+            if a.get(k) in (("external", "mirror", "internal") if k == "display" else ("auto", "external", "internal")):
+                st[k] = a[k]
+        os.makedirs(CONF, exist_ok=True)
+        tmp = self.hdmi_conf() + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"display": st["display"], "audio": st["audio"]}, f)
+        os.replace(tmp, self.hdmi_conf())
+        return self.hdmi_state()
 
     # -- cover art (comet_covers): local art now, the rest is fetched in the background
     def library(self):

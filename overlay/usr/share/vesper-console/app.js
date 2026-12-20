@@ -338,6 +338,7 @@ var vc = (function () {
         item("Effects volume", vol(s.sfxVolume) + " " + Math.round(s.sfxVolume * 100) + "%", function () { set({ sfxVolume: s.sfxVolume >= 1 ? 0 : Math.round((s.sfxVolume + 0.1) * 10) / 10 }); }),
         item("Menu track", esc({ lobby: "Lobby", breeze: "Breeze", bloom: "Bloom", custom: "From ~/Music" }[s.track] || s.track), function () { var o = ["lobby", "breeze", "bloom"].concat(music.length ? ["custom"] : []); var nx = o[(o.indexOf(s.track) + 1) % o.length]; set({ track: nx, customTrack: nx === "custom" ? music[0].path : s.customTrack }); }),
         item("Theme", esc({ pop: "Pop", lagoon: "Lagoon", coral: "Coral", carbon: "Carbon" }[s.theme]), function () { var o = ["pop", "lagoon", "coral", "carbon"]; set({ theme: o[(o.indexOf(s.theme) + 1) % o.length] }); }),
+        item("Display output", hdmiLabel("display"), function () { hdmiCycle("display"); }),
         item("Controllers", esc(S.pads || "None connected"), function () { call("controllers").then(function (c) { toast(c.connected.length ? c.connected.map(function (x) { return x.name; }).join(", ") : "No controllers connected"); }); }),
         item("Check for updates", "@BRAND@ " + esc(S.version || "@VERSION@"), updateSheet),
         item("About", "@BRAND@ @VERSION@ · built on VesperOS NEXT · VesperCore", function () { toast("@BRAND@ @VERSION@ — built on VesperOS NEXT (Ubuntu 26.04) with VesperCore services"); }),
@@ -352,6 +353,20 @@ var vc = (function () {
     Array.prototype.forEach.call(document.querySelectorAll(".page"), function (p) { p.className = "page" + (p === pg ? " on" : (+Object.keys(page).find(function (k) { return page[k] === p; }) < n ? " left" : "")); });
     fr = Math.min(fr, rows.length - 1); if (fr < 0) fr = 0; fc = Math.min(fc, rows[fr] ? rows[fr].length - 1 : 0);
     paint();
+  }
+  // HDMI / DisplayPort: TV/External (default), Mirror, Laptop
+  function hdmiLabel(k) {
+    var h = S.hdmi || { display: "external", audio: "auto", external: [] };
+    var ext = (h.external || []).length ? "connected: " + h.external.join(", ") : "none connected";
+    var names = { external: "TV / External", mirror: "Mirror", internal: "Laptop" };
+    return esc(names[h[k]] || "TV / External") + (k === "display" ? ' <small>(' + esc(ext) + ")</small>" : "");
+  }
+  function hdmiCycle(k) {
+    sfx("select");
+    var o = ["external", "mirror", "internal"], h = S.hdmi || { display: "external" };
+    if (o.indexOf(h[k]) < 0) h = { display: "external" };
+    var kv = {}; kv[k] = o[(o.indexOf(h[k]) + 1) % o.length];
+    call("hdmi_set", kv).then(function (st) { S.hdmi = st; build(); }, function (e) { toast(e.message); });
   }
   function set(kv) {
     sfx("select");
