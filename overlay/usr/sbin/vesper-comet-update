@@ -222,10 +222,10 @@ boot_setup() { # NEW  — kernel onto the /boot partition, initramfs + GRUB for 
 	mount --bind /sys "$n/sys"; mount -t tmpfs tmpfs "$n/run"
 	if mountpoint -q /boot; then mount --bind /boot "$n/boot"; fi
 	if mountpoint -q /boot/efi; then mkdir -p "$n/boot/efi"; mount --bind /boot/efi "$n/boot/efi"; fi
-	if [ "$PACKAGES" = 1 ]; then
+	if [ "${COMET_UPDATE_IMAGE_PACKAGES:-0}" = 1 ]; then
 		STEP=packages; status packages 88 "Updating system packages"
 		mkdir -p "$n/run/systemd/resolve"; cp -L /etc/resolv.conf "$n/run/systemd/resolve/stub-resolv.conf" 2>/dev/null || true
-		chroot "$n" /bin/sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get -y -q full-upgrade && apt-get clean' >/var/log/vesper-comet-update-apt.log 2>&1 \
+		timeout 600 chroot "$n" /bin/sh -c 'export DEBIAN_FRONTEND=noninteractive UCF_FORCE_CONFFOLD=1 NEEDRESTART_MODE=a; apt-get update -q && apt-get -y -q -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" full-upgrade && apt-get clean' </dev/null >/var/log/vesper-comet-update-apt.log 2>&1 \
 			|| log "package update failed (see /var/log/vesper-comet-update-apt.log); the image update is still complete"
 		rm -rf "$n"/var/lib/apt/lists/* 2>/dev/null || true
 	fi
@@ -363,7 +363,7 @@ apply() {
 		STEP=snapshot; status snapshot 10 "Taking a snapshot of the current system (for rollback)"
 		vesper-core call snapshots create '{"label": "pre-update"}' >/dev/null 2>&1 || true
 		STEP=packages; status packages 30 "Comet $COMET_FROM is the newest. Updating system packages"
-		{ DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get -y -q full-upgrade && apt-get clean; } >/var/log/vesper-comet-update-apt.log 2>&1 \
+		{ timeout 600 env DEBIAN_FRONTEND=noninteractive UCF_FORCE_CONFFOLD=1 NEEDRESTART_MODE=a sh -c 'apt-get update -q && apt-get -y -q -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" full-upgrade && apt-get clean' </dev/null; } >/var/log/vesper-comet-update-apt.log 2>&1 \
 			|| fail "The package update failed. Details are in /var/log/vesper-comet-update-apt.log. Roll back from Recovery if anything misbehaves."
 		trap - ERR
 		status done 100 "Comet $COMET_FROM is up to date and system packages were updated. Restart to finish." 1 1
