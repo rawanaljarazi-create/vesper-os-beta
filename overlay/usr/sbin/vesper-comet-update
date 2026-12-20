@@ -145,6 +145,7 @@ cleanup() {
 	[ -n "$ISOMNT" ] && mountpoint -q "$ISOMNT" && umount "$ISOMNT"
 	if [ -n "$NEWSUB" ] && [ -d "$NEWSUB" ]; then
 		for d in boot/efi boot run sys proc dev/pts dev; do mountpoint -q "$NEWSUB/$d" && umount -l "$NEWSUB/$d"; done
+		mountpoint -q "$NEWSUB" && { umount "$NEWSUB" || umount -l "$NEWSUB"; }
 		btrfs subvolume delete "$NEWSUB" >/dev/null 2>&1
 	fi
 	NEWSUB=""
@@ -212,6 +213,10 @@ boot_setup() { # NEW  — kernel onto the /boot partition, initramfs + GRUB for 
 		cp -a --no-preserve=ownership "$n"/boot/vmlinuz-* "$n"/boot/config-* "$n"/boot/System.map-* /boot/ 2>/dev/null || true
 		find "$n/boot" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 	fi
+	# The new system (@new-<time>) is a subvolume directory inside the top-level mount ($TOP, subvolid=5),
+	# not a mount point of its own. Bind-mount it onto itself so it becomes a real mount point rooted at
+	# that subvolume; otherwise grub-probe cannot resolve / inside the chroot and update-grub fails.
+	if ! mountpoint -q "$n"; then mount --bind "$n" "$n" || fail "Could not prepare the new system for the boot menu update. Nothing was changed."; fi
 	for d in dev dev/pts proc sys run boot; do mkdir -p "$n/$d"; done
 	mount --bind /dev "$n/dev"; mount --bind /dev/pts "$n/dev/pts"; mount -t proc proc "$n/proc"
 	mount --bind /sys "$n/sys"; mount -t tmpfs tmpfs "$n/run"
@@ -245,7 +250,15 @@ boot_setup() { # NEW  — kernel onto the /boot partition, initramfs + GRUB for 
 	fi
 	STEP=grub; status grub 96 "Preparing the new system to start (bootloader)"
 	timeout 120 chroot "$n" env DEBIAN_FRONTEND=noninteractive GRUB_DISABLE_OS_PROBER=true update-grub </dev/null >>"$bootlog" 2>&1 		|| fail "Updating the boot menu failed. Details are in $bootlog. Nothing was changed."
+	# The boot menu was generated while the new system was still named @new-<time>; after the swap it is @.
+	local cfg
+	for cfg in "$n/boot/grub/grub.cfg" /boot/grub/grub.cfg; do
+		[ -f "$cfg" ] && sed -i -E 's#(subvol=/?)@new-[0-9]{8}-[0-9]{6}#\1@#g' "$cfg"
+	done
+	grep -qsE 'subvol=/?@new-' "$n/boot/grub/grub.cfg" /boot/grub/grub.cfg \
+		&& fail "The boot menu still points at the temporary update copy. Details are in $bootlog. Nothing was changed."
 	for d in boot/efi boot run sys proc dev/pts dev; do if mountpoint -q "$n/$d"; then umount -l "$n/$d"; fi; done
+	if mountpoint -q "$n"; then umount "$n" || umount -l "$n"; fi
 	return 0
 }
 
