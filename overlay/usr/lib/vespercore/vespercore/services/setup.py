@@ -5,6 +5,8 @@ vesper-oobe user is granted setup.* in the policy.
 """
 import os
 import re
+import shutil
+import subprocess
 
 from ..service import Service, ServiceError
 
@@ -43,6 +45,26 @@ class Setup(Service):
         if p.returncode != 0:
             raise ServiceError("chpasswd failed")
         return {"user": user}
+
+    def m_nmcli(self, args, caller):
+        """Wi-Fi scan / connect for the first-boot setup, run as root.
+
+        The setup page runs as vesper-oobe, which NetworkManager's polkit rules do not let
+        join networks. Only the two nmcli forms the setup uses are accepted.
+        """
+        self._guard()
+        argv = [str(a) for a in (args.get("argv") or [])]
+        scan = argv[:5] == ["-t", "-f", "SSID,SIGNAL,SECURITY", "dev", "wifi"] and argv[5:] in ([], ["list"], ["list", "--rescan", "yes"])
+        connect = argv[:3] == ["dev", "wifi", "connect"] and len(argv) in (4, 6) and (len(argv) == 4 or argv[4] == "password")
+        if not (scan or connect) or any("\x00" in a for a in argv):
+            raise ServiceError("unsupported nmcli command")
+        if not shutil.which("nmcli"):
+            raise ServiceError("nmcli is not installed")
+        try:
+            p = subprocess.run(["nmcli"] + argv, capture_output=True, text=True, timeout=90)
+        except subprocess.TimeoutExpired:
+            raise ServiceError("nmcli timed out")
+        return {"rc": p.returncode, "out": p.stdout, "err": p.stderr}
 
     def m_set_hostname(self, args, caller):
         self._guard()

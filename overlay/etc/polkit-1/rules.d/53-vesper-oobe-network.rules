@@ -1,0 +1,8 @@
+// The first-boot setup (vesper-oobe) may scan and join Wi-Fi networks. The setup runs as the
+// vesper-oobe system user, which is in neither sudo nor netdev, so Ubuntu's NetworkManager rule
+// refused "nmcli dev wifi connect" with "Insufficient privileges". Only this user is allowed here.
+polkit.addRule(function (action, subject) {
+	if (action.id.indexOf("org.freedesktop.NetworkManager.") == 0 && subject.user == "vesper-oobe") {
+		return polkit.Result.YES;
+	}
+});
