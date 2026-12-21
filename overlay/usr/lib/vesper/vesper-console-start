@@ -1,0 +1,5 @@
+#!/bin/sh
+# Session client of labwc in Comet Game Mode: the console itself runs on Wayland (GTK4).
+# Apps it launches drop GDK_BACKEND when they need XWayland (see spawn() in vesper-console).
+export GDK_BACKEND=wayland
+exec /usr/bin/vesper-console

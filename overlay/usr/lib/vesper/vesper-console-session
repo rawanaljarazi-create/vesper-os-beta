@@ -1,9 +1,10 @@
 #!/bin/sh
-# Comet session: cage (kiosk Wayland compositor) showing the console fullscreen.
-# Apps and games it launches open on top; closing them returns to the console.
+# Comet session: labwc (lightweight multi-window wlroots Wayland compositor) showing the console.
+# labwc handles several windows at once (Steam / XWayland, games), unlike the old cage kiosk.
+# Apps and games the console launches open on top; closing them returns to the console.
 export XDG_CURRENT_DESKTOP=VesperConsole
 export SDL_VIDEODRIVER=wayland,x11
-export GDK_BACKEND=wayland
-# HDMI / DisplayPort hotplug: TV/monitor output + audio switching (vesper-hdmi)
-/usr/bin/vesper-hdmi watch >/dev/null 2>"${XDG_RUNTIME_DIR:-/tmp}/vesper-hdmi.log" &
-exec /usr/bin/cage -d -s -- /usr/bin/vesper-console
+# -S: labwc exits when the console exits (logout / switch to Desktop Mode), like the old cage -s.
+# The HDMI / DisplayPort watcher is started by labwc's autostart (/etc/vesper/labwc/autostart),
+# after labwc has set WAYLAND_DISPLAY.
+exec /usr/bin/labwc -C /etc/vesper/labwc -S /usr/lib/vesper/vesper-console-start
