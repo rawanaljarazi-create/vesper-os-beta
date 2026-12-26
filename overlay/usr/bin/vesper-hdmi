@@ -106,9 +106,10 @@ def compositor():
         return "cage"
     if "GNOME" in desk.upper():
         return "gnome"
-    rc, out, _ = run(["pgrep", "-x", "-u", str(os.getuid()), "cage"])
-    if rc == 0:
-        return "cage"
+    for proc in ("labwc", "cage"):
+        rc, out, _ = run(["pgrep", "-x", "-u", str(os.getuid()), proc])
+        if rc == 0:
+            return "cage"
     rc, out, _ = run(["pgrep", "-x", "-u", str(os.getuid()), "gnome-shell"])
     return "gnome" if rc == 0 else "unknown"
 
@@ -155,7 +156,8 @@ def apply_display_cage(mode, conn):
     want.update({n: False for n in off})
     state_ok = all(heads.get(n) == v for n, v in want.items())
     key = (tuple(sorted(want.items())), mirror)
-    if state_ok and LAST_LAYOUT[0] == key:
+    if state_ok and (not mirror or LAST_LAYOUT[0] == key):
+        LAST_LAYOUT[0] = key
         return True, "unchanged"
     args = [WLR, "apply"] + (["--mirror"] if mirror else []) + ["%s=on" % n for n in on] + ["%s=off" % n for n in off]
     if len(args) == 2 or (mirror and len(on) < 2):
@@ -337,10 +339,15 @@ def watch():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         return  # already running for this user
+    rt = os.environ.get("XDG_RUNTIME_DIR")
+    wd = os.environ.get("WAYLAND_DISPLAY")
+    sock = os.path.join(rt, wd) if (rt and wd) else None
     last = None
     pending = 0
     time.sleep(2)  # let the compositor and WirePlumber settle
     while True:
+        if sock and not os.path.exists(sock):
+            return  # compositor exited; release lock and let the logind session close
         conn = connectors()
         try:
             mt = os.path.getmtime(CONF)

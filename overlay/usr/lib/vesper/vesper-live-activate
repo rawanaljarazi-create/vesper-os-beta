@@ -1,11 +1,21 @@
 #!/bin/sh
 # Live ISO only: with the boot splash running, GDM starts the auto-login session on a second VT but can put
-# the greeter in front of it minutes later. Keep the live user's session in front for the first ten minutes.
+# the greeter in front of it minutes later. Keep the live user's session in front for the first ten minutes,
+# without ever activating a closing session or switching away from an already-active Wayland session.
 for _ in $(seq 1 300); do
+	active_ok=0
+	target=""
 	for s in $(loginctl list-sessions --no-legend | awk '$3=="vesper"{print $1}'); do
-		[ "$(loginctl show-session "$s" -p Active --value)" = yes ] && continue
-		[ "$(loginctl show-session "$s" -p Type --value)" = wayland ] && loginctl activate "$s" 2>/dev/null
+		[ "$(loginctl show-session "$s" -p Class --value 2>/dev/null)" = user ] || continue
+		[ "$(loginctl show-session "$s" -p Type --value 2>/dev/null)" = wayland ] || continue
+		st=$(loginctl show-session "$s" -p State --value 2>/dev/null)
+		if [ "$(loginctl show-session "$s" -p Active --value 2>/dev/null)" = yes ] && [ "$st" = active ]; then
+			active_ok=1
+			break
+		fi
+		[ "$st" = online ] && target=$s
 	done
+	[ "$active_ok" -eq 0 ] && [ -n "$target" ] && loginctl activate "$target" 2>/dev/null
 	sleep 2
 done
 exit 0

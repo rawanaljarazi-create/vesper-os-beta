@@ -1,4 +1,6 @@
 #!/bin/sh
-# Comet Game Mode (labwc): started by labwc once WAYLAND_DISPLAY is set.
+# Comet Game Mode (labwc): started by labwc once WAYLAND_DISPLAY and DISPLAY are set.
+# Propagate Wayland/XWayland env to systemd --user and dbus so Flatpak Steam and portals see them.
+command -v dbus-update-activation-environment >/dev/null 2>&1 &&   dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP >/dev/null 2>&1 || true
 # HDMI / DisplayPort hotplug: TV/monitor output + audio switching (vesper-hdmi)
 /usr/bin/vesper-hdmi watch >/dev/null 2>"${XDG_RUNTIME_DIR:-/tmp}/vesper-hdmi.log" &
