@@ -1,4 +1,8 @@
 # Ubuntu LTS (systemd) base for VesperOS NEXT
+# mmdebstrap --variant=minbase is Essential + Priority:required only. apt is
+# Priority:important, so it must be listed or the live image has no apt-get
+# (configure, Comet package install, vesper-update, and in-place Comet updates).
+apt
 linux-image-generic
 systemd
 systemd-sysv
