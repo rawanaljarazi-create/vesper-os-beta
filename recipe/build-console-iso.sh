@@ -14,7 +14,7 @@ REPO=$(dirname "$HERE")
 WORK=${1:?usage: $0 WORKDIR OUT.iso}
 COMP=${VESPER_SQUASH_COMP:-zstd}
 BRAND=${BRAND:-Comet}
-VERSION=${VERSION:-1.0.0-alpha14}
+VERSION=${VERSION:-1.0.0-alpha15}
 LABEL=${LABEL:-COMET}
 SLUG=${SLUG:-comet}
 TESTSFX=""; [ "${COMET_TEST:-0}" = 1 ] && TESTSFX="-test"
@@ -83,6 +83,15 @@ sed -i -e '/class="aside"/d' \
 	"$ROOT"/usr/share/vesper-oobe/index.html
 sed -i "s/^VERSION=.*/VERSION=\"$VPRETTY\"/; s/^PRETTY_NAME=.*/PRETTY_NAME=\"$BRAND $VPRETTY (built on VesperOS NEXT)\"/; s/^NAME=.*/NAME=\"$BRAND\"/" "$ROOT"/etc/os-release
 printf '%s\n' "BRAND=$BRAND" "VERSION=$VERSION" "BASE=VesperOS NEXT" > "$ROOT"/etc/comet-release
+# Live Comet: casper autologin must start Game Mode, not the VesperOS GNOME session.
+if grep -q '^DefaultSession=' "$ROOT"/etc/gdm3/custom.conf; then
+	sed -i 's/^DefaultSession=.*/DefaultSession=vesper-console.desktop/' "$ROOT"/etc/gdm3/custom.conf
+else
+	sed -i '/^\[daemon\]/a DefaultSession=vesper-console.desktop' "$ROOT"/etc/gdm3/custom.conf
+fi
+mkdir -p "$ROOT"/var/lib/AccountsService/users
+printf '[User]\nSession=vesper-console\nXSession=vesper-console\nSystemAccount=false\n' > "$ROOT"/var/lib/AccountsService/users/vesper
+chmod 600 "$ROOT"/var/lib/AccountsService/users/vesper
 rm -rf "$ROOT"/var/lib/apt/lists/* "$ROOT"/var/cache/apt/*.bin "$ROOT"/tmp/*
 umount -l "$ROOT/run" "$ROOT/dev/pts" "$ROOT/dev" "$ROOT/sys" "$ROOT/proc"; trap - EXIT
 

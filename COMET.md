@@ -1,9 +1,9 @@
-# Comet 1.0.0-alpha8 (built on VesperOS NEXT)
+# Comet 1.0.0-alpha15 (built on VesperOS NEXT)
 
 Comet is the living-room / TV game console edition of VesperOS NEXT. It boots into a fullscreen,
 controller-first console UI and keeps the GNOME desktop one switch away ("Desktop mode").
 
-Build: `sudo recipe/build-console-iso.sh WORKDIR` → `WORKDIR/release/comet-1.0.0-alpha8-x86_64.iso` (label `COMET`).
+Build: `sudo recipe/build-console-iso.sh WORKDIR` → `WORKDIR/release/comet-1.0.0-alpha15-x86_64.iso` (label `COMET`).
 Branding is one set of variables at the top of the script: `BRAND`, `VERSION`, `LABEL`, `SLUG`.
 
 | Piece | Where |
@@ -27,6 +27,10 @@ Xbox One is left out because no usable emulator exists.
 - Removed the generated placeholder/demo games. The library only shows games you add.
 - Real cover art (see "Cover art" above). Switch commercial dumps keep their icon encrypted, and Comet never touches keys, so they get a cover from your own art only.
 - Empty library: a clean "Add your games" panel instead of fake tiles.
+
+## Changes in 1.0.0-alpha15
+- Game Mode music no longer starts until the console window is mapped. A GDM or session probe cannot leak lobby/breeze/bloom.ogg onto a VesperOS desktop boot.
+- The shared overlay now defaults GDM and the live user to GNOME (`gnome.desktop`). The Comet ISO build and installer put `vesper-console` back, so Play Comet still auto-starts Game Mode.
 
 ## Changes in 1.0.0-alpha8
 - Get Apps: installing an app no longer opens the "Comet is installed / Restart now" sheet of the disk installer. App installs report on their own channel, stay in the app's sheet with progress, and when they finish the sheet switches to Open and the tile loses its Get badge. No restart is needed.

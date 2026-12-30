@@ -114,6 +114,13 @@ class Audio:
             self.fx[name] = [self._fx(f) for _ in range(3)]
         self.rr = 0
         self.ducked = False
+        self.ready = False  # menu music stays off until the console window is mapped
+
+    def start(self):
+        """Begin menu music once the Game Mode window is actually on screen."""
+        if self.ready:
+            return
+        self.ready = True
         self.apply()
 
     def _fx(self, path):
@@ -136,7 +143,7 @@ class Audio:
         if restart or self.music.get_property("current-uri") != uri:
             self.music.set_state(self.Gst.State.NULL)
             self.music.set_property("uri", uri)
-        on = self.s.get("music") and not self.ducked
+        on = self.ready and self.s.get("music") and not self.ducked
         self.music.set_property("volume", float(self.s.get("musicVolume", 0.5)) ** 2 if on else 0.0)
         self.music.set_state(self.Gst.State.PLAYING if on else self.Gst.State.PAUSED)
 
@@ -949,7 +956,11 @@ class Console:
                                                                   if glob.glob("/dev/dri/renderD*") and not os.environ.get("VESPER_CONSOLE_SOFT") else WebKit.HardwareAccelerationPolicy.NEVER)
         self.view.load_uri("file://" + os.path.join(SHARE, "index.html"))
         win.set_child(self.view)
+        # Music starts only after the window is mapped, so a GDM/session probe cannot leak lobby.ogg.
+        win.connect("map", lambda *_: self.audio.start())
         win.present()
+        if win.get_mapped():
+            self.audio.start()
         self.fullscreen_later(win)
         self.pads = Pads(self.emit)
 

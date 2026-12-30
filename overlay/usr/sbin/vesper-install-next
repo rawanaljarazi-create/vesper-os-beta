@@ -21,7 +21,7 @@
 #            /var/lib/machines (containers) and /var/lib/flatpak are kept by rename.
 set -euo pipefail
 
-VERSION="5.0.0-alpha3"
+VERSION="5.0.0-alpha4"
 ROOTFS_DEFAULT=/cdrom/casper/filesystem.squashfs
 [ -e "$ROOTFS_DEFAULT" ] || ROOTFS_DEFAULT=/run/live/medium/casper/filesystem.squashfs
 MNT=/mnt/vesper-target
@@ -124,6 +124,8 @@ unlive_files() { # R
 	fi
 	[ -f "$r/etc/sudoers.d/casper" ] && run rm -f "$r/etc/sudoers.d/casper"
 	run rm -f "$r/etc/sudoers.d/vesper-live" "$r/usr/lib/systemd/system/vesper-live-activate.service" "$r/etc/systemd/system/graphical.target.wants/vesper-live-activate.service" "$r/usr/lib/vesper/vesper-live-activate"
+	# Desktop edition: GNOME is the session. comet_files() puts the console back on a Comet image.
+	[ "$DRY" -eq 1 ] || set_gdm_session "$r" gnome.desktop
 	# a stale live machine-id would be shared by every install: let systemd make a new one on first boot
 	[ -d "$r/etc" ] && run sh -c ": > '$r/etc/machine-id'"
 	run mkdir -p "$r/etc/default"
@@ -150,9 +152,22 @@ comet_files() { # R
 	mkdir -p "$r/var/lib/vesper"
 	touch "$r/var/lib/vesper/oobe-pending"
 	# the console is the session on this system, also if a saved GDM session is ever missing
-	if [ -f "$r/etc/gdm3/custom.conf" ] && ! grep -q '^DefaultSession=' "$r/etc/gdm3/custom.conf"; then
-		sed -i '/^\[daemon\]/a DefaultSession=vesper-console.desktop' "$r/etc/gdm3/custom.conf"
-	fi
+	set_gdm_session "$r" vesper-console.desktop
+}
+
+# set_gdm_session R SESSION.desktop — write GDM's DefaultSession, creating the key if needed.
+set_gdm_session() { # R SESSION
+	local r=$1 sess=$2 f
+	for f in "$r/etc/gdm3/custom.conf" "$r/etc/gdm/custom.conf"; do
+		[ -f "$f" ] || continue
+		if grep -q '^DefaultSession=' "$f"; then
+			sed -i "s/^DefaultSession=.*/DefaultSession=$sess/" "$f"
+		elif grep -q '^\[daemon\]' "$f"; then
+			sed -i "/^\[daemon\]/a DefaultSession=$sess" "$f"
+		else
+			printf '\n[daemon]\nDefaultSession=%s\n' "$sess" >> "$f"
+		fi
+	done
 }
 
 # ---------------------------------------------------------------- keep-home

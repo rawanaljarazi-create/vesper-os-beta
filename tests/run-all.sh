@@ -35,6 +35,7 @@ echo "== VesperCore"; t vespercore python3 tests/test_vespercore.py
 echo "== games + covers (Comet)"; t games python3 tests/test_games.py; t covers python3 tests/test_covers.py
 echo "== vesper-update guard"; t update-guard sh tests/test-update-guard.sh
 echo "== migration (prepare -> keep-home -> firstboot)"; t migration bash tests/test-migration.sh
+echo "== session defaults (VesperOS GNOME vs Comet console)"; t session-defaults bash tests/test-session-defaults.sh
 echo "== assets"; t assets python3 tests/test_assets.py
 t "recipe plan" bash recipe/build-rootfs.sh --plan >/dev/null
 [ "$FAILED" -eq 0 ] && echo "ALL CHECKS PASSED" || { echo "SOME CHECKS FAILED"; exit 1; }
