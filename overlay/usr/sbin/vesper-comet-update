@@ -1,12 +1,13 @@
 #!/bin/bash
 # vesper-comet-update — update an installed Comet system in place, from its GitHub releases.
 #
-#   vesper-comet-update check            JSON: installed version, newest comet-* release, notes, ISO URL
+#   vesper-comet-update check            JSON: installed version, newest release for the current channel, notes, ISO URL
 #   vesper-comet-update apply            snapshot, download + verify the ISO, put the new system in a fresh
 #                                        btrfs subvolume, carry the machine's state over, swap it in as @,
 #                                        then the normal package update (apt). Reboot to finish.
 #   vesper-comet-update rollback         put the previous system (@prev-*) back as @ (reboot to finish)
 #   vesper-comet-update status           JSON progress of a running/finished apply (what the console polls)
+#   vesper-comet-update channel [comet|aurora]   show or set the update/session channel
 #
 # Started by the console as vesper-comet-update@apply.service / @rollback.service (polkit: active local
 # user, those two units only). Never touches /home: it is its own partition on fresh installs.
@@ -17,6 +18,8 @@
 #                                          path / http(s) URL of an ISO (offline testing; the version is read
 #                                          from the ISO itself, its .sha256 must sit next to it)
 #   COMET_UPDATE_PACKAGES=1                run the apt package update after the image update
+#   COMET_UPDATE_CHANNEL=comet|aurora      override /etc/vesper/channel (comet looks at comet-* tags,
+#                                          aurora looks at aurora-* tags)
 # Test hooks: COMET_UPDATE_ROOT (the "running" root, default /), COMET_UPDATE_TOP (btrfs top level
 # mounted already), COMET_UPDATE_NO_BOOT=1 (skip initramfs/GRUB), COMET_UPDATE_WORK, COMET_UPDATE_STATUS.
 set -euo pipefail
@@ -24,7 +27,7 @@ umask 022
 CONF=${COMET_UPDATE_CONF:-/etc/vesper/comet-update.conf}
 if [ -f "$CONF" ]; then
 	while IFS='=' read -r k v; do
-		case "$k" in COMET_UPDATE_REPO|COMET_UPDATE_SOURCE|COMET_UPDATE_PACKAGES)
+		case "$k" in COMET_UPDATE_REPO|COMET_UPDATE_SOURCE|COMET_UPDATE_PACKAGES|COMET_UPDATE_CHANNEL)
 			[ -n "${!k:-}" ] || export "$k=$(printf '%s' "$v" | sed 's/^"//; s/"$//')" ;; esac
 	done < <(grep -E '^[A-Z_]+=' "$CONF")
 fi
@@ -32,6 +35,11 @@ REPO=${COMET_UPDATE_REPO:-rawanaljarazi-create/vesper-os-beta}
 SOURCE=${COMET_UPDATE_SOURCE:-}
 PACKAGES=${COMET_UPDATE_PACKAGES:-1}
 SYS=${COMET_UPDATE_ROOT:-/}; SYS=${SYS%/}
+CHANNEL=${COMET_UPDATE_CHANNEL:-}
+if [ -z "$CHANNEL" ] && [ -f "$SYS/etc/vesper/channel" ]; then CHANNEL=$(tr -d ' \n' < "$SYS/etc/vesper/channel"); fi
+CHANNEL=${CHANNEL:-comet}
+case "$CHANNEL" in comet|aurora) ;; *) CHANNEL=comet ;; esac
+TAG_PREFIX=${CHANNEL}-
 RUN=/run/vesper-comet-update
 STATUS=${COMET_UPDATE_STATUS:-$RUN/status.json}
 UA="vesper-comet-update/1"
@@ -54,7 +62,19 @@ PY
 }
 fail() { trap - ERR; cleanup; status error 0 "$*" 1 0; exit 1; }
 
-installed_version() { sed -n 's/^VERSION=//p' "$SYS/etc/comet-release" 2>/dev/null | head -n1 | tr -d '"'; }
+installed_version() {
+	if [ "$CHANNEL" = aurora ]; then
+		if [ -f "$SYS/etc/aurora-release" ]; then
+			sed -n 's/^VERSION=//p' "$SYS/etc/aurora-release" | head -n1 | tr -d '"'
+			return
+		fi
+		if [ -f "$SYS/usr/share/aurora/VERSION" ]; then
+			tr -d ' \n' < "$SYS/usr/share/aurora/VERSION"
+			return
+		fi
+	fi
+	sed -n 's/^VERSION=//p' "$SYS/etc/comet-release" 2>/dev/null | head -n1 | tr -d '"'
+}
 
 is_live() {
 	[ -n "${COMET_UPDATE_ROOT:-}" ] && return 1
@@ -87,27 +107,29 @@ check() { # prints JSON
 			# no xorriso (or a URL): the version is in the file name, comet-<version>-x86_64.iso
 			[ -n "$ver" ] || ver=$(basename "$SOURCE" | sed -n 's/^[a-z]*-\([0-9][0-9.]*\(-[a-z]*[0-9]*\)\{0,1\}\)-x86_64\.iso$/\1/p')
 			rm -f "$tmp"
-			python3 - "$cur" "$ver" "$SOURCE" "${size:-0}" <<'PY'
+			python3 - "$cur" "$ver" "$SOURCE" "${size:-0}" "$CHANNEL" <<'PY'
 import json, sys
 sys.path.insert(0, "/usr/lib/vesper")
-cur, ver, src, size = sys.argv[1:5]
+cur, ver, src, size, channel = sys.argv[1:6]
 import re
 def key(v):
     m = re.match(r"(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)(\d+))?$", v or "")
     if not m: return None
     return (int(m.group(1)), int(m.group(2)), int(m.group(3)), {"alpha": 0, "beta": 1, "rc": 2}.get(m.group(4), 3), int(m.group(5) or 0))
-print(json.dumps({"installed": cur, "latest": ver or None, "tag": "comet-" + ver if ver else None, "name": "Comet " + ver if ver else None,
+brand = "Aurora" if channel == "aurora" else "Comet"
+print(json.dumps({"installed": cur, "latest": ver or None, "tag": channel + "-" + ver if ver else None, "name": brand + " " + ver if ver else None,
   "notes": "Update image from the local source " + src + ".", "iso": src, "sha256": src + ".sha256", "size": int(size or 0),
-  "url": src, "source": "local", "newer": bool(ver and key(ver) and key(cur) and key(ver) > key(cur))}))
+  "url": src, "source": "local", "channel": channel, "newer": bool(ver and key(ver) and key(cur) and key(ver) > key(cur))}))
 PY
 			return 0 ;;
 		"") fetch_json "https://api.github.com/repos/$REPO/releases?per_page=50" "$tmp" 2>/dev/null \
 				|| { rm -f "$tmp"; echo '{"error":"Could not reach GitHub. Check the network connection and try again.","offline":true,"installed":"'"$cur"'"}'; return 0; } ;;
 		*) fetch_json "$SOURCE" "$tmp" 2>/dev/null || { rm -f "$tmp"; echo '{"error":"Could not read the update source '"$SOURCE"'.","offline":true,"installed":"'"$cur"'"}'; return 0; } ;;
 	esac
-	python3 - "$tmp" "$cur" <<'PY'
+	python3 - "$tmp" "$cur" "$CHANNEL" <<'PY'
 import json, re, sys
-rels, cur = json.load(open(sys.argv[1])), sys.argv[2]
+rels, cur, channel = json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3]
+prefix = channel + "-"
 def key(v):  # 1.0.0-alpha6 < 1.0.0-beta1 < 1.0.0
     m = re.match(r"(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)(\d+))?$", v or "")
     if not m: return None
@@ -115,18 +137,29 @@ def key(v):  # 1.0.0-alpha6 < 1.0.0-beta1 < 1.0.0
 best = None
 for r in rels:
     tag = r.get("tag_name", "")
-    if r.get("draft") or not tag.startswith("comet-"): continue
-    ver = tag[len("comet-"):]
+    if r.get("draft") or not tag.startswith(prefix): continue
+    ver = tag[len(prefix):]
     if key(ver) is None: continue
     assets = {a["name"]: a for a in r.get("assets", [])}
     iso = next((a for n, a in assets.items() if n.endswith("-x86_64.iso")), None)
-    if not iso or iso["name"] + ".sha256" not in assets: continue
+    pack = next((a for n, a in assets.items() if n.startswith("aurora-3d-") and n.endswith(".tar.gz")), None)
+    # Comet still needs an ISO. Aurora v1 has no standalone ISO: a release may ship only the 3D pack,
+    # or an ISO when the shared system image is published under an aurora-* tag.
+    if channel == "comet" and (not iso or iso["name"] + ".sha256" not in assets):
+        continue
+    if channel == "aurora" and not iso and not pack:
+        continue
     if best is None or key(ver) > key(best["latest"]):
         best = {"latest": ver, "tag": tag, "name": r.get("name") or tag, "notes": (r.get("body") or "")[:4000],
-                "url": r.get("html_url"), "iso": iso["browser_download_url"],
-                "sha256": assets[iso["name"] + ".sha256"]["browser_download_url"], "size": iso.get("size", 0),
-                "prerelease": bool(r.get("prerelease"))}
-out = {"installed": cur, "latest": None}
+                "url": r.get("html_url"), "prerelease": bool(r.get("prerelease")), "channel": channel}
+        if iso and iso["name"] + ".sha256" in assets:
+            best.update({"iso": iso["browser_download_url"],
+                         "sha256": assets[iso["name"] + ".sha256"]["browser_download_url"], "size": iso.get("size", 0)})
+        if pack:
+            best["pack"] = pack["browser_download_url"]
+            if pack["name"] + ".sha256" in assets:
+                best["packSha256"] = assets[pack["name"] + ".sha256"]["browser_download_url"]
+out = {"installed": cur, "latest": None, "channel": channel}
 if best: out.update(best)
 out["newer"] = bool(best and key(cur) is not None and key(best["latest"]) > key(cur))
 print(json.dumps(out))
@@ -182,7 +215,7 @@ mount_top() {
 # State that belongs to this machine and its users, copied from the running system into the new one.
 CARRY_FILES="etc/passwd etc/group etc/shadow etc/gshadow etc/subuid etc/subgid etc/hostname etc/hosts etc/fstab
 etc/crypttab etc/machine-id etc/timezone etc/localtime etc/default/locale etc/locale.conf etc/vconsole.conf
-etc/default/keyboard etc/default/grub etc/gdm3/custom.conf etc/vesper/update-channel etc/vesper/comet-update.conf"
+etc/default/keyboard etc/default/grub etc/gdm3/custom.conf etc/vesper/update-channel etc/vesper/channel etc/vesper/comet-update.conf etc/aurora-release"
 CARRY_DIRS="etc/NetworkManager/system-connections var/lib/iwd var/lib/NetworkManager var/lib/bluetooth
 var/lib/AccountsService var/lib/flatpak var/lib/vesper-games var/lib/vesper etc/ssh etc/sudoers.d
 var/lib/systemd/timesync root var/lib/machines etc/vesper/migrated-from-4"
@@ -355,7 +388,14 @@ apply() {
 	err=$(jget "$info" error)
 	if [ -n "$err" ]; then fail "$err"; fi
 	if [ "$(jget "$info" newer)" = True ]; then
-		apply_image "$info"
+		if [ -n "$(jget "$info" iso)" ]; then
+			apply_image "$info"
+		elif [ "$CHANNEL" = aurora ]; then
+			STEP=assets; status assets 40 "Updating Aurora 3D assets"
+			AURORA_3D_SOURCE= /usr/sbin/vesper-aurora-assets install || fail "Could not install the Aurora 3D package. Nothing was changed."
+		else
+			fail "The newest release has no installable image. Nothing was changed."
+		fi
 		cleanup; trap - ERR
 		status done 100 "Comet $COMET_TO is installed. Restart to start using it. Your games, settings and files were kept." 1 1
 	else
@@ -392,6 +432,15 @@ case "${1:-}" in
 	apply) apply ;;
 	rollback) rollback ;;
 	status) cat "$STATUS" 2>/dev/null || echo '{"stage":"idle"}' ;;
-	-h|--help|'') sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' ;;
+	channel)
+		if [ -n "${2:-}" ]; then
+			case "$2" in comet|aurora) ;; *) die_plain "channel must be comet or aurora" ;; esac
+			mkdir -p "$SYS/etc/vesper"
+			echo "$2" > "$SYS/etc/vesper/channel"
+		fi
+		tr -d ' \n' < "$SYS/etc/vesper/channel" 2>/dev/null || echo comet
+		echo
+		;;
+	-h|--help|'') sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' ;;
 	*) die_plain "unknown command $1" ;;
 esac

@@ -207,6 +207,17 @@ var vc = (function () {
     call("update_rollback").then(function () { updShow("Going back", "<p>Putting the previous system back…</p>", [], 0); },
       function (e) { updShow("Can't go back", "<p>" + esc(e.message) + "</p>", [btn("Close", function () { closeOverlay(); })]); });
   }
+  function auroraSheet() {
+    var s = el("div", "sheet");
+    s.innerHTML = "<h1>Try Aurora</h1><p>Aurora is an optional second home on this same system: a clean 2D menu and an immersive 3D space. Comet stays installed and you can switch back from Aurora Settings.</p><p class=\"legal\">The 3D assets download only if you opt in. Comet-only users never fetch them.</p>";
+    var go = btn("Switch to Aurora", function () {
+      sfx("select"); showLaunch("Aurora", "Installing the optional 3D assets if needed, then switching…");
+      call("aurora_optin").catch(function (e) { closeOverlay(true); toast(e.message); });
+    });
+    var no = btn("Not now", function () { closeOverlay(); });
+    var b = el("div", "btns"); b.appendChild(go); b.appendChild(no); s.appendChild(b);
+    openOverlay(s, [go, no]);
+  }
   function updEvent(p) {
     var f = document.getElementById("updfill"), t = document.getElementById("updtext");
     if (!p.done) { if (f) { f.style.width = p.pct + "%"; t.textContent = p.text; } return; }
@@ -341,6 +352,7 @@ var vc = (function () {
         item("Display output", hdmiLabel("display"), function () { hdmiCycle("display"); }),
         item("Controllers", esc(S.pads || "None connected"), function () { call("controllers").then(function (c) { toast(c.connected.length ? c.connected.map(function (x) { return x.name; }).join(", ") : "No controllers connected"); }); }),
         item("Check for updates", "@BRAND@ " + esc(S.version || "@VERSION@"), updateSheet),
+        item("Try Aurora", "Optional portal console home. Comet stays the default.", auroraSheet),
         item("About", "@BRAND@ @VERSION@ · built on VesperOS NEXT · VesperCore", function () { toast("@BRAND@ @VERSION@ — built on VesperOS NEXT (Ubuntu 26.04) with VesperCore services"); }),
         item("Desktop mode", "Switch to the GNOME desktop", function () { sfx("select"); showLaunch("Desktop mode", "Switching to the VesperOS desktop…"); call("desktop_mode").catch(function (e) { closeOverlay(true); toast(e.message); }); })
       ];
@@ -461,6 +473,9 @@ var vc = (function () {
   call("hello").then(function (h) {
     S = h; document.body.className = "theme-" + h.settings.theme;
     build(); refreshFor(0); call("music_list").then(function (m) { music = m; });
-  }, function () { S = { settings: { theme: "pop", music: true, musicVolume: .5, sfx: true, sfxVolume: .8, track: "lobby" } }; build(); });
+    requestAnimationFrame(function () { requestAnimationFrame(function () { call("painted").catch(function () {}); }); });
+  }, function () { S = { settings: { theme: "pop", music: true, musicVolume: .5, sfx: true, sfxVolume: .8, track: "lobby" } }; build();
+    requestAnimationFrame(function () { requestAnimationFrame(function () { call("painted").catch(function () {}); }); });
+  });
   return { reply: reply, event: event, input: input, state: function () { return { tab: TABS[tab], row: fr, col: fc, overlay: !!overlay, games: lib.length }; } };
 })();

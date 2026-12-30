@@ -1,14 +1,14 @@
-# Comet 1.0.0-alpha15 (built on VesperOS NEXT)
+# Comet 1.0.0-alpha16 (built on VesperOS NEXT)
 
 Comet is the living-room / TV game console edition of VesperOS NEXT. It boots into a fullscreen,
 controller-first console UI and keeps the GNOME desktop one switch away ("Desktop mode").
 
-Build: `sudo recipe/build-console-iso.sh WORKDIR` → `WORKDIR/release/comet-1.0.0-alpha15-x86_64.iso` (label `COMET`).
+Build: `sudo recipe/build-console-iso.sh WORKDIR` → `WORKDIR/release/comet-1.0.0-alpha16-x86_64.iso` (label `COMET`).
 Branding is one set of variables at the top of the script: `BRAND`, `VERSION`, `LABEL`, `SLUG`.
 
 | Piece | Where |
 |---|---|
-| Session | `usr/share/wayland-sessions/vesper-console.desktop` → cage kiosk → `/usr/bin/vesper-console` (GTK4 + WebKitGTK 6) |
+| Session | `usr/share/wayland-sessions/vesper-console.desktop` → labwc → `/usr/bin/vesper-console` (GTK4 + WebKitGTK 6) |
 | UI | `usr/share/vesper-console/` (Home, Library, Media, Stats, Get Apps, Settings; 4 color themes) |
 | Sound | `scripts/gen-console-audio.py` synthesizes all UI sounds and 3 menu tracks (FM e-piano, bells, detuned pads, chorus, convolution reverb). GStreamer → PipeWire, separate music/SFX toggles and volumes, custom menu track from ~/Music |
 | Controllers | evdev in the console process (Xbox, DualShock/DualSense, Joy-Con/Pro via hid-nintendo); udev uaccess rules for hidraw/uinput (Steam Input) |
@@ -16,7 +16,8 @@ Branding is one set of variables at the top of the script: `BRAND`, `VERSION`, `
 | Emulators | RetroArch + cores preinstalled (started with usr/share/vesper-console/retroarch-comet.cfg); shadPS4, Ryubing, Steam, Heroic, Lutris, Plex HTPC from Flathub on demand; Xenia Canary Linux build from the official GitHub releases on demand |
 | Media | YouTube TV web UI and Plex web in kiosk windows (controller mapped to keys; Home/View returns), local music player |
 | Updates | `usr/sbin/vesper-comet-update` (Settings → Check for updates): checks the GitHub releases of the repo for `comet-*` tags (pre-releases included, public API, no token), downloads the ISO with progress, checks its `.sha256`, takes a btrfs snapshot, unpacks the new system into a new subvolume next to `@`, carries over accounts, Wi-Fi, Flatpaks, play stats and machine settings, rebuilds initramfs + GRUB, runs the apt package update, then swaps it in as `@` (the old system stays as `@prev-*` for Undo). `/home` is a separate partition and is never touched. Runs as `vesper-comet-update@apply.service` / `@rollback.service` (polkit: active local user, those two units only). Source override: `/etc/vesper/comet-update.conf` |
-| Modes | `vesper-mode@desktop|console.service` (polkit: active local user only) |
+| Modes | `vesper-mode@desktop|console|aurora.service` (polkit: active local user only) |
+| Aurora | Optional second channel. See **Aurora** below. Comet stays the default. |
 | Cover art | usr/lib/vesper/comet_covers.py, run by the console process (the sandboxed games service has no network). Order: your own art next to the game (cover.png/jpg, <game name>.png/jpg, covers/<game name>.png), art embedded in the dump (PS4 sce_sys/icon0.png, Switch homebrew .nro icon, STFS thumbnail, image inside an NSP), the local cache ~/.cache/comet/covers, then online with no API key: Steam library art (library_600x900) for Steam games, libretro-thumbnails (Named_Boxarts, then Named_Titles, then Named_Snaps) for retro systems. Games without art get a clean title card. No art is bundled |
 | Self-test | Only in COMET_TEST=1 builds: vesper.test=1 on the kernel command line drives the UI with a virtual Xbox pad, creates empty test games named like real dumps, and prints VCTEST lines on ttyS0. Release images contain no self-test and no test games |
 
@@ -27,6 +28,30 @@ Xbox One is left out because no usable emulator exists.
 - Removed the generated placeholder/demo games. The library only shows games you add.
 - Real cover art (see "Cover art" above). Switch commercial dumps keep their icon encrypted, and Comet never touches keys, so they get a cover from your own art only.
 - Empty library: a clean "Add your games" panel instead of fake tiles.
+
+## Aurora (optional channel, 1.0.0-alpha1)
+
+Aurora is an optional second OS channel next to Comet, built on the same VesperOS NEXT system. Users opt in from Comet Settings → **Try Aurora**. Comet stays the default. There is no standalone Aurora ISO in v1: delivery is an in-place switch (and later `aurora-*` updates) from an installed Comet.
+
+| Piece | Where |
+|---|---|
+| Session | `usr/share/wayland-sessions/aurora.desktop` → labwc → `/usr/bin/vesper-console` with `VESPER_CHANNEL=aurora` |
+| UI | `usr/share/aurora/` — 2D home menu, or the immersive 3D space when the opt-in package is installed |
+| 3D package | `packages/aurora-3d/` (vendored Three.js r160 + `scene.js`). **Not** copied into the Comet ISO. Installed by `vesper-aurora-assets` to `/usr/share/aurora-3d` or `~/.local/share/aurora-3d` |
+| Homes | Settings / Y switches **2D menu** and **3D space**. No WebGL2, missing assets, or `COMET_TIER=2d` / `comet.tier=2d` stays on 2D |
+| 3D | Floating glass shelf of real library covers. WASD + Pointer Lock mouse-look; gamepad left stick moves, right stick looks. Drag-look if lock is unavailable. A / click opens a portal on the cover and the camera dives through, then the existing launch plan starts the real game |
+| Quality | Auto Low/High. Force with env `COMET_TIER=low\|high\|2d` or kernel arg `comet.tier=`. FPS overlay is toggleable in Aurora Settings |
+| Back | Home / Guide, Esc, or Aurora Settings → Back to Comet |
+| Updates | `/etc/vesper/channel` is `comet` or `aurora`. The updater looks at `comet-*` or `aurora-*` GitHub tags. Rollback to Comet is a mode switch, not a disk wipe |
+| Backend | Offline-first. `usr/lib/vesper/aurora_presence.py` is the empty seam for a later friends/presence layer. No network backend in v1 |
+| Empty library | Clean **Add your games** state. No stub or demo tiles |
+
+Force a tier: `COMET_TIER=low`, `COMET_TIER=high`, or `COMET_TIER=2d`. Same values work as `comet.tier=` on the kernel command line.
+
+## Changes in 1.0.0-alpha16
+- Menu music waits until the web UI has actually painted (WebKit `load-changed` FINISHED plus a first-paint signal from the page). GTK `map` can fire 40–60s earlier under slow QEMU. Applies to Comet and Aurora.
+- Optional Aurora channel: session, 2D/3D home, opt-in 3D package, updater/mode switch, rollback to Comet.
+- Session table now names labwc (cage is discontinued).
 
 ## Changes in 1.0.0-alpha15
 - Game Mode music no longer starts until the console window is mapped. A GDM or session probe cannot leak lobby/breeze/bloom.ogg onto a VesperOS desktop boot.

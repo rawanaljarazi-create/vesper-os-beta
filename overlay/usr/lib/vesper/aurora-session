@@ -1,0 +1,6 @@
+#!/bin/sh
+# Aurora session: same labwc compositor as Comet, showing the Aurora portal home.
+export XDG_CURRENT_DESKTOP=VesperConsole
+export VESPER_CHANNEL=aurora
+export SDL_VIDEODRIVER=wayland,x11
+exec /usr/bin/labwc -C /etc/vesper/labwc -S /usr/lib/vesper/aurora-start

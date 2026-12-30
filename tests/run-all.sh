@@ -13,10 +13,12 @@ for f in overlay/usr/bin/vesper-update overlay/usr/lib/vesper/vesper-next-firstb
 	t "dash -n $f" dash -n "$f"
 done
 t py_compile python3 -m py_compile overlay/usr/bin/vesper-core overlay/usr/bin/vesper-oobe overlay/usr/lib/vespercore/vespercore-bus \
-	overlay/usr/lib/vespercore/vespercore-service overlay/usr/lib/vespercore/vespercore/*.py overlay/usr/lib/vespercore/vespercore/services/*.py overlay/usr/bin/vesper-console tests/qemu/vesper-console-selftest overlay/usr/lib/vesper/comet_covers.py tests/qemu/make-fixtures.py \
+	overlay/usr/lib/vespercore/vespercore-service overlay/usr/lib/vespercore/vespercore/*.py overlay/usr/lib/vespercore/vespercore/services/*.py overlay/usr/bin/vesper-console tests/qemu/vesper-console-selftest overlay/usr/lib/vesper/comet_covers.py overlay/usr/lib/vesper/aurora_presence.py tests/qemu/make-fixtures.py \
 	scripts/*.py tests/*.py
 t "oobe.js" node --check overlay/usr/share/vesper-oobe/oobe.js
 t "console app.js" node --check overlay/usr/share/vesper-console/app.js
+t "aurora.js" node --check overlay/usr/share/aurora/aurora.js
+t "aurora scene.js" node --check packages/aurora-3d/scene.js
 cp overlay/usr/share/gnome-shell/extensions/vesper-shell@vesperos.org/extension.js /tmp/vesper-ext-check.mjs
 t "extension.js" node --check /tmp/vesper-ext-check.mjs
 for j in overlay/usr/share/vespercore/policy.json overlay/usr/share/gnome-shell/extensions/vesper-shell@vesperos.org/metadata.json; do t "json $j" python3 -m json.tool "$j" >/dev/null; done
@@ -36,6 +38,7 @@ echo "== games + covers (Comet)"; t games python3 tests/test_games.py; t covers 
 echo "== vesper-update guard"; t update-guard sh tests/test-update-guard.sh
 echo "== migration (prepare -> keep-home -> firstboot)"; t migration bash tests/test-migration.sh
 echo "== session defaults (VesperOS GNOME vs Comet console)"; t session-defaults bash tests/test-session-defaults.sh
+echo "== Aurora channel + 3D package"; t aurora python3 tests/test_aurora.py
 echo "== assets"; t assets python3 tests/test_assets.py
 t "recipe plan" bash recipe/build-rootfs.sh --plan >/dev/null
 [ "$FAILED" -eq 0 ] && echo "ALL CHECKS PASSED" || { echo "SOME CHECKS FAILED"; exit 1; }

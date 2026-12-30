@@ -1,6 +1,6 @@
 #!/bin/bash
 # VesperOS live/install must land in GNOME; Comet must still land in the console.
-# Also: menu music must not start until the console window is mapped.
+# Also: menu music must not start until the web UI has painted.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(dirname "$HERE")
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -30,8 +30,9 @@ init = next(n for n in audio.body if isinstance(n, ast.FunctionDef) and n.name =
 calls = [n.func.attr for n in ast.walk(init) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
 assert "apply" not in calls, "Audio.__init__ still starts music"
 assert "start" in [n.name for n in audio.body if isinstance(n, ast.FunctionDef)]
-assert 'win.connect("map"' in src and "self.audio.start()" in src
-print("ok   console music waits for the window map")
+assert 'win.connect("map"' not in src, "music still starts on GTK map"
+assert 'load-changed' in src and "painted" in src and "self.audio.start()" in src
+print("ok   console music waits for web UI paint")
 PY
 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -50,7 +51,7 @@ grep -q '^DefaultSession=gnome.desktop$' "$T/etc/gdm3/custom.conf" \
 grep -q AutomaticLogin "$T/etc/gdm3/custom.conf" && fail "live autologin stayed"
 ok "VesperOS install: GDM default is GNOME"
 
-printf 'BRAND=Comet\nVERSION=1.0.0-alpha15\n' > "$T/etc/comet-release"
+printf 'BRAND=Comet\nVERSION=1.0.0-alpha16\n' > "$T/etc/comet-release"
 ( export VESPER_INSTALL_LIB=1 DRY=0
   . "$REPO/overlay/usr/sbin/vesper-install-next"
   comet_files "$T" >/dev/null

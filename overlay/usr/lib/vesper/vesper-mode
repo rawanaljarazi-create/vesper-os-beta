@@ -2,8 +2,10 @@
 # vesper-mode console|desktop — set the seat user's session and restart the login manager.
 # Started as vesper-mode@<mode>.service (polkit lets the active local user start only this unit).
 set -eu
-mode=${1:?console|desktop}
-case "$mode" in console) sess=vesper-console ;; desktop) sess=gnome ;; *) echo "unknown mode" >&2; exit 2 ;; esac
+mode=${1:?console|desktop|aurora}
+case "$mode" in console) sess=vesper-console ;; aurora) sess=aurora ;; desktop) sess=gnome ;; *) echo "unknown mode" >&2; exit 2 ;; esac
+if [ "$mode" = aurora ]; then echo aurora > /etc/vesper/channel; fi
+if [ "$mode" = console ]; then echo comet > /etc/vesper/channel; fi
 uid=""
 for s in $(loginctl list-sessions --no-legend | awk '{print $1}'); do
 	u=$(loginctl show-session "$s" -p User --value); seat=$(loginctl show-session "$s" -p Seat --value)
