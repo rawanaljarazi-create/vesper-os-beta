@@ -8,6 +8,7 @@
 #
 # Ubuntu suite defaults to the current LTS (26.04 "resolute"); override with VESPER_SUITE.
 # Needs on the build host: mmdebstrap, ubuntu-keyring.
+# minbase does not install apt (Priority:important); recipe/packages/base.list includes it.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(dirname "$HERE")
