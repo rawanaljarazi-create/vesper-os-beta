@@ -1,8 +1,8 @@
 #!/usr/bin/python3
 """vesper-console — @BRAND@, the controller-first TV interface.
 
-A fullscreen GTK4 window hosting an HTML front end (WebKitGTK 6), shown by cage in the
-"@BRAND@" session. This process owns what the page cannot do itself:
+A fullscreen GTK4 window hosting an HTML front end (WebKitGTK 6), shown by labwc in the
+"@BRAND@" session (or the optional Aurora session). This process owns what the page cannot do itself:
   * gamepads: reads evdev directly (Xbox, DualShock/DualSense, Joy-Con/Pro via hid-nintendo)
   * sound: GStreamer menu music loop + UI effects through PipeWire, with volumes
   * the library, launch plans and play time through VesperCore's sandboxed games service
@@ -22,8 +22,11 @@ import glob
 sys.path.insert(0, "/usr/lib/vespercore")
 sys.path.insert(0, os.environ.get("VESPER_LIB", "/usr/lib/vesper"))
 SHARE = os.environ.get("VESPER_CONSOLE_SHARE", "/usr/share/vesper-console")
+AURORA_SHARE = os.environ.get("VESPER_AURORA_SHARE", "/usr/share/aurora")
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "vesper-console")
 DATA = os.path.expanduser("~/.local/share/vesper-console")
+AURORA_CONF = os.path.join(CONF, "aurora.json")
+CHANNEL_FILE = "/etc/vesper/channel"
 RA_CFG = os.path.join(SHARE, "retroarch-comet.cfg")
 LOG = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "vesper-console.log")
 DEFAULTS = {"theme": "pop", "music": True, "musicVolume": 0.55, "sfx": True, "sfxVolume": 0.8,
@@ -73,6 +76,61 @@ def save_settings(s):
     os.replace(tmp, os.path.join(CONF, "settings.json"))
 
 
+AURORA_DEFAULTS = {"home": "2d", "tier": "auto", "fps": False}
+
+
+def is_aurora():
+    return os.environ.get("VESPER_CHANNEL", "").strip().lower() == "aurora"
+
+
+def load_aurora():
+    s = dict(AURORA_DEFAULTS)
+    try:
+        s.update(json.load(open(AURORA_CONF)))
+    except (OSError, ValueError):
+        pass
+    return s
+
+
+def save_aurora(s):
+    os.makedirs(CONF, exist_ok=True)
+    tmp = AURORA_CONF + ".tmp"
+    json.dump(s, open(tmp, "w"), indent=1)
+    os.replace(tmp, AURORA_CONF)
+
+
+def forced_tier():
+    t = os.environ.get("COMET_TIER", "").strip().lower()
+    if t in ("low", "high", "2d"):
+        return t
+    try:
+        for tok in open("/proc/cmdline").read().split():
+            if tok.startswith("comet.tier="):
+                v = tok.split("=", 1)[1].strip().lower()
+                if v in ("low", "high", "2d"):
+                    return v
+    except OSError:
+        pass
+    return None
+
+
+def aurora_3d_dir():
+    env = os.environ.get("VESPER_AURORA_3D")
+    cands = [env] if env else []
+    cands += [
+        "/usr/share/aurora-3d",
+        os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "aurora-3d"),
+    ]
+    for d in cands:
+        if d and os.path.isfile(os.path.join(d, "three.min.js")) and os.path.isfile(os.path.join(d, "scene.js")):
+            return d
+    return None
+
+
+def ui_share():
+    return AURORA_SHARE if is_aurora() else SHARE
+
+
 # ------------------------------------------------------------------ VesperCore
 def core(method, **args):
     """games.* through the VesperCore bus; same code locally if the bus is down (dev/test)."""
@@ -114,10 +172,10 @@ class Audio:
             self.fx[name] = [self._fx(f) for _ in range(3)]
         self.rr = 0
         self.ducked = False
-        self.ready = False  # menu music stays off until the console window is mapped
+        self.ready = False  # menu music stays off until the web UI has painted
 
     def start(self):
-        """Begin menu music once the Game Mode window is actually on screen."""
+        """Begin menu music once the web UI has actually painted."""
         if self.ready:
             return
         self.ready = True
@@ -254,7 +312,7 @@ def is_gamepad(path):
         except OSError:
             pass
         absinfo = {}
-        for code in (0, 1):
+        for code in (0, 1, 2, 3, 4, 5):
             ai = bytearray(24)
             try:
                 fcntl.ioctl(fd, ioc(2, "E", 0x40 + code, 24), ai)
@@ -283,7 +341,8 @@ class Pads:
             if not r:
                 continue
             fd, name, absinfo = r
-            st = {"fd": fd, "name": name, "abs": absinfo, "axis": {0: 0, 1: 0}, "rep": None}
+            st = {"fd": fd, "name": name, "abs": absinfo, "axis": {0: 0, 1: 0},
+                  "analog": {0: 0.0, 1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0, 5: 0.0}, "at": 0, "rep": None}
             st["watch"] = self.GLib.io_add_watch(fd, self.GLib.IO_IN | self.GLib.IO_HUP | self.GLib.IO_ERR,
                                                  self.read, path)
             self.devs[path] = st
@@ -318,6 +377,17 @@ class Pads:
                     st["axis"][code] = cur
                     if cur:
                         self.emit("button", ("left" if cur < 0 else "right") if code == 0 else ("up" if cur < 0 else "down"))
+            if typ == EV_ABS and code in st["analog"] and code in st["abs"]:
+                mn, mx = st["abs"][code]
+                st["analog"][code] = (2 * (val - mn) / max(1, mx - mn)) - 1
+                now = time.time()
+                if now - st["at"] >= 0.03:
+                    st["at"] = now
+                    an = st["analog"]
+                    rx = an[3] if 3 in st["abs"] else an[2]
+                    ry = an[4] if 4 in st["abs"] else an[5]
+                    self.emit("axis", {"lx": round(an[0], 3), "ly": round(an[1], 3),
+                                       "rx": round(rx, 3), "ry": round(ry, 3)})
         return True
 
 
@@ -330,6 +400,7 @@ class Console:
         from gi.repository import GLib, Gdk, Gtk, WebKit
         self.GLib, self.Gdk, self.Gtk, self.WebKit = GLib, Gdk, Gtk, WebKit
         self.s = load_settings()
+        self.aurora = load_aurora()
         self.audio = Audio(self.s)
         self.player = Player(self.audio)
         self.kiosk = None
@@ -337,6 +408,8 @@ class Console:
         self.running = {}
         self.ra_pids = set()
         self.cover_tried, self.cover_busy = set(), False
+        self.ui_loaded = False
+        self.ui_painted = False
         self.app = Gtk.Application(application_id="org.vesperos.Console")
         self.app.connect("activate", self.activate)
 
@@ -398,7 +471,7 @@ class Console:
                 reply = {"ok": False, "error": str(e)}
             self.GLib.idle_add(lambda: self.view.evaluate_javascript(
                 "window.vc.reply(%d, %s)" % (msg["id"], json.dumps(json.dumps(reply))), -1, None, None, None, None, None) and False)
-        if msg["op"] in ("library", "emulators", "stats", "launch", "install", "music_list", "controllers", "update_check", "install_disks"):
+        if msg["op"] in ("library", "emulators", "stats", "launch", "install", "music_list", "controllers", "update_check", "install_disks", "aurora_assets", "aurora_optin", "aurora_leave"):
             threading.Thread(target=work, daemon=True).start()
         else:
             work()
@@ -406,8 +479,13 @@ class Console:
     def handle(self, op, a):
         if op == "hello":
             return {"settings": self.s, "user": os.environ.get("USER", ""), "audio": self.audio.state(),
-                    "live": self.is_live(), "version": self.comet_version(),
-                    "hdmi": self.hdmi_state()}
+                    "live": self.is_live(), "version": self.ui_version(),
+                    "hdmi": self.hdmi_state(), "channel": "aurora" if is_aurora() else "comet",
+                    "aurora": self.aurora_state()}
+        if op == "painted":
+            self.ui_painted = True
+            self.GLib.idle_add(lambda: self.maybe_start_music() and False)
+            return True
         if op == "sfx":
             self.GLib.idle_add(lambda: self.audio.play(a.get("name", "")) and False)
             return True
@@ -446,6 +524,18 @@ class Console:
             return True
         if op == "desktop_mode":
             return self.desktop_mode()
+        if op == "aurora_set":
+            return self.aurora_set(a)
+        if op == "aurora_assets":
+            return self.aurora_assets()
+        if op == "aurora_optin":
+            return self.aurora_optin()
+        if op == "aurora_leave":
+            return self.aurora_leave()
+        if op == "presence":
+            import aurora_presence as presence
+            return {"backend": presence.backend(), "friends": presence.list_friends(),
+                    "presence": presence.get_presence()}
         if op == "update_check":
             return self.update_check()
         if op in ("update_apply", "update_rollback"):
@@ -832,6 +922,94 @@ class Console:
             pass
         return "@VERSION@"
 
+    def ui_version(self):
+        if is_aurora():
+            try:
+                return open(os.path.join(AURORA_SHARE, "VERSION")).read().strip() or "1.0.0-alpha1"
+            except OSError:
+                return "1.0.0-alpha1"
+        return self.comet_version()
+
+    def aurora_state(self):
+        d = aurora_3d_dir()
+        st = dict(self.aurora)
+        force = forced_tier()
+        if force:
+            st["tier"] = force
+        st["forced"] = force
+        st["assets"] = bool(d)
+        if d:
+            st["base"] = "file://" + d.rstrip("/") + "/"
+            st["three"] = "three.min.js"
+            st["scene"] = "scene.js"
+        return st
+
+    def aurora_set(self, a):
+        for k, v in a.items():
+            if k in AURORA_DEFAULTS:
+                self.aurora[k] = v
+        save_aurora(self.aurora)
+        return self.aurora_state()
+
+    def write_channel(self, name):
+        try:
+            os.makedirs("/etc/vesper", exist_ok=True)
+            open(CHANNEL_FILE, "w").write(name + "\n")
+        except OSError as e:
+            log("channel write", e)
+
+    def aurora_assets(self):
+        env = dict(os.environ)
+        repo_pack = os.environ.get("AURORA_3D_SOURCE")
+        if not repo_pack:
+            guess = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "packages", "aurora-3d")
+            # installed helper
+        p = subprocess.run(["/usr/sbin/vesper-aurora-assets", "install"], capture_output=True, text=True, timeout=180, env=env)
+        if p.returncode:
+            # developer tree: copy the repo package next to this checkout
+            src = os.environ.get("VESPER_AURORA_3D_SRC")
+            if src and os.path.isfile(os.path.join(src, "three.min.js")):
+                dest = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "aurora-3d")
+                os.makedirs(dest, exist_ok=True)
+                for fn in ("three.min.js", "scene.js", "THREE-LICENSE.txt", "VERSION"):
+                    if os.path.isfile(os.path.join(src, fn)):
+                        shutil.copy2(os.path.join(src, fn), os.path.join(dest, fn))
+                return {"ok": True, "text": "3D assets installed", "path": dest}
+            raise RuntimeError((p.stderr.strip() or p.stdout.strip() or "could not install the 3D assets")[-240:])
+        return {"ok": True, "text": "3D assets installed", "path": (p.stdout.strip().splitlines() or [""])[-1]}
+
+    def aurora_optin(self):
+        # Checksums first: a tampered or missing aurora-3d pack must not change /etc/vesper/channel.
+        self.aurora_assets()
+        self.write_channel("aurora")
+        p = subprocess.run(["systemctl", "start", "--no-block", "vesper-mode@aurora.service"], capture_output=True, text=True)
+        if p.returncode:
+            # developer / no systemd: just record the choice
+            if os.environ.get("VESPER_AURORA_DEV"):
+                return {"ok": True, "dev": True}
+            raise RuntimeError(p.stderr.strip() or "could not switch to Aurora")
+        return True
+
+    def aurora_leave(self):
+        self.write_channel("comet")
+        p = subprocess.run(["systemctl", "start", "--no-block", "vesper-mode@console.service"], capture_output=True, text=True)
+        if p.returncode:
+            if os.environ.get("VESPER_AURORA_DEV"):
+                return {"ok": True, "dev": True}
+            raise RuntimeError(p.stderr.strip() or "could not switch back to Comet")
+        return True
+
+    def maybe_start_music(self):
+        if self.ui_loaded and self.ui_painted:
+            self.audio.start()
+        return False
+
+    def on_load(self, view, event):
+        WebKit = self.WebKit
+        if event == WebKit.LoadEvent.FINISHED:
+            self.ui_loaded = True
+            self.maybe_start_music()
+
     def update_check(self):
         p = subprocess.run(["/usr/sbin/vesper-comet-update", "check"], capture_output=True, text=True, timeout=90)
         try:
@@ -954,15 +1132,24 @@ class Console:
         self.view.get_settings().set_enable_developer_extras(False)
         self.view.get_settings().set_hardware_acceleration_policy(WebKit.HardwareAccelerationPolicy.ALWAYS
                                                                   if glob.glob("/dev/dri/renderD*") and not os.environ.get("VESPER_CONSOLE_SOFT") else WebKit.HardwareAccelerationPolicy.NEVER)
-        self.view.load_uri("file://" + os.path.join(SHARE, "index.html"))
+        self.view.connect("load-changed", self.on_load)
+        self.view.load_uri("file://" + os.path.join(ui_share(), "index.html"))
         win.set_child(self.view)
-        # Music starts only after the window is mapped, so a GDM/session probe cannot leak lobby.ogg.
-        win.connect("map", lambda *_: self.audio.start())
+        # Music waits for WebKit FINISHED plus a first-paint signal from the page.
+        # GTK map can fire 40-60s before the UI paints under slow QEMU.
         win.present()
-        if win.get_mapped():
-            self.audio.start()
+        self.GLib.timeout_add_seconds(90, self.music_fallback)
         self.fullscreen_later(win)
         self.pads = Pads(self.emit)
+
+    def music_fallback(self):
+        # If the page never reports a first paint, start music anyway so a broken UI is not silent forever.
+        if not self.audio.ready:
+            log("music fallback: UI paint signal missing")
+            self.ui_loaded = True
+            self.ui_painted = True
+            self.audio.start()
+        return False
 
     def fullscreen_later(self, win):
         # cage already gives its window the whole output. Asking for fullscreen before the

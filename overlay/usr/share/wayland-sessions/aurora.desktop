@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Aurora
+Comment=Optional portal console home on VesperOS NEXT
+Exec=/usr/lib/vesper/aurora-session
+Type=Application
+DesktopNames=VesperConsole

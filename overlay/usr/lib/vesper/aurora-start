@@ -1,0 +1,5 @@
+#!/bin/sh
+# Session client of labwc in Aurora: the existing console process, Aurora UI.
+export GDK_BACKEND=wayland
+export VESPER_CHANNEL=aurora
+exec /usr/bin/vesper-console

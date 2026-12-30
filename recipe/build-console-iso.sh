@@ -14,7 +14,7 @@ REPO=$(dirname "$HERE")
 WORK=${1:?usage: $0 WORKDIR OUT.iso}
 COMP=${VESPER_SQUASH_COMP:-zstd}
 BRAND=${BRAND:-Comet}
-VERSION=${VERSION:-1.0.0-alpha15}
+VERSION=${VERSION:-1.0.0-alpha16}
 LABEL=${LABEL:-COMET}
 SLUG=${SLUG:-comet}
 TESTSFX=""; [ "${COMET_TEST:-0}" = 1 ] && TESTSFX="-test"
@@ -43,7 +43,7 @@ COMET_FONT="$ROOT/usr/share/fonts/opentype/inter/Inter-ExtraBold.otf" python3 "$
 tar -C "$REPO/overlay-comet" -cf - . | tar -C "$ROOT" -xf - --keep-directory-symlink --no-same-owner
 sed -i "s/^export USERFULLNAME=.*/export USERFULLNAME=\"$BRAND Player\"/; s/^export FLAVOUR=.*/export FLAVOUR=$BRAND/" "$ROOT"/etc/casper.conf
 chroot "$ROOT" /bin/sh -exc '
-chmod 0755 /usr/bin/vesper-* /usr/sbin/vesper-* /usr/lib/vespercore/vespercore-* /usr/lib/vesper/vesper-* /usr/lib/vesper/recovery/vesper-recovery-menu /usr/lib/vesper/recovery/initramfs-tools/hooks/vesper-recovery /usr/lib/vesper/recovery/initramfs-tools/scripts/init-premount/vesper-recovery /etc/grub.d/41_vesper-recovery
+chmod 0755 /usr/bin/vesper-* /usr/sbin/vesper-* /usr/lib/vespercore/vespercore-* /usr/lib/vesper/vesper-* /usr/lib/vesper/aurora-* /usr/lib/vesper/recovery/vesper-recovery-menu /usr/lib/vesper/recovery/initramfs-tools/hooks/vesper-recovery /usr/lib/vesper/recovery/initramfs-tools/scripts/init-premount/vesper-recovery /etc/grub.d/41_vesper-recovery
 DEBIAN_FRONTEND=noninteractive pam-auth-update --package --enable fprintd || true
 systemd-tmpfiles --create >/dev/null 2>&1 || true
 systemctl enable vespercore-games.service vesper-session-activate.service cups.service avahi-daemon.service cups-browsed.service
@@ -68,9 +68,12 @@ if [ "${COMET_TEST:-0}" = 1 ]; then
 fi
 step "branding: $BRAND $VERSION"
 for f in "$ROOT"/usr/share/vesper-console/index.html "$ROOT"/usr/share/vesper-console/app.js "$ROOT"/usr/bin/vesper-console \
-	"$ROOT"/usr/share/wayland-sessions/vesper-console.desktop "$ROOT"/usr/share/applications/vesper-console-mode.desktop; do
-	sed -i "s/@BRAND@/$BRAND/g; s/@VERSION@/$VERSION/g" "$f"
+	"$ROOT"/usr/share/wayland-sessions/vesper-console.desktop "$ROOT"/usr/share/applications/vesper-console-mode.desktop \
+	"$ROOT"/usr/share/aurora/index.html "$ROOT"/usr/share/aurora/aurora.js; do
+	[ -f "$f" ] && sed -i "s/@BRAND@/$BRAND/g; s/@VERSION@/$VERSION/g" "$f"
 done
+# Aurora 3D assets stay out of the Comet image; they install only when the user opts in.
+rm -rf "$ROOT"/usr/share/aurora-3d
 sed -i "s/Welcome to VesperOS/Welcome to $BRAND/g; s/Start using VesperOS/Start using $BRAND/; s/VesperOS NEXT is set up/$BRAND is set up/" \
 	"$ROOT"/usr/share/vesper-oobe/index.html "$ROOT"/usr/bin/vesper-oobe
 # first-boot setup page: Comet words and logo instead of the VesperOS evening-desktop copy

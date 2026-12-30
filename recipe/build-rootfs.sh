@@ -70,6 +70,9 @@ systemctl enable vespercore.target vesper-snapshot.timer vesper-backup.timer ves
 if [ -f /usr/share/wayland-sessions/vesper-console.desktop ] && ! grep -q '^NoDisplay=' /usr/share/wayland-sessions/vesper-console.desktop; then
 	printf "NoDisplay=true\n" >> /usr/share/wayland-sessions/vesper-console.desktop
 fi
+if [ -f /usr/share/wayland-sessions/aurora.desktop ] && ! grep -q '^NoDisplay=' /usr/share/wayland-sessions/aurora.desktop; then
+	printf "NoDisplay=true\n" >> /usr/share/wayland-sessions/aurora.desktop
+fi
 update-initramfs -u -k all
 apt-get clean
 '

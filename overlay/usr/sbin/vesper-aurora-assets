@@ -1,0 +1,138 @@
+#!/bin/bash
+# vesper-aurora-assets — install or remove the opt-in Aurora 3D package.
+# Comet-only users never run this. The package is Three.js + the 3D scene, not the OS.
+#
+#   vesper-aurora-assets status
+#   vesper-aurora-assets install
+#   vesper-aurora-assets remove
+#
+# Source (first match):
+#   AURORA_3D_SOURCE=/path/to/dir-or-tarball
+#   GitHub aurora-* release asset aurora-3d-<ver>.tar.gz + .sha256
+# A tarball (local or downloaded) is installed only after its SHA-256 sidecar matches.
+# A directory source is the developer tree (packages/aurora-3d) and has no sidecar.
+set -euo pipefail
+DEST=${AURORA_3D_DEST:-/usr/share/aurora-3d}
+USERDEST=${AURORA_3D_USERDEST:-}
+REPO=${COMET_UPDATE_REPO:-rawanaljarazi-create/vesper-os-beta}
+SRC=${AURORA_3D_SOURCE:-}
+
+die() { echo "vesper-aurora-assets: $*" >&2; exit 1; }
+
+verify_sha256() { # FILE SIDECAR
+	local file=$1 sidecar=$2 expect got
+	[ -f "$file" ] || die "missing $file"
+	[ -f "$sidecar" ] || die "missing SHA-256 sidecar $sidecar"
+	expect=$(cut -d' ' -f1 "$sidecar" | tr -d ' \n')
+	got=$(sha256sum "$file" | cut -d' ' -f1)
+	[ -n "$expect" ] && [ "$expect" = "$got" ] || die "SHA-256 mismatch for $(basename "$file")"
+}
+
+installed_dir() {
+	if [ -n "$USERDEST" ] && [ -f "$USERDEST/three.min.js" ] && [ -f "$USERDEST/scene.js" ]; then echo "$USERDEST"; return; fi
+	if [ -f "$DEST/three.min.js" ] && [ -f "$DEST/scene.js" ]; then echo "$DEST"; return; fi
+	local u="${XDG_DATA_HOME:-$HOME/.local/share}/aurora-3d"
+	if [ -f "$u/three.min.js" ] && [ -f "$u/scene.js" ]; then echo "$u"; return; fi
+	return 1
+}
+
+status() {
+	local d
+	if d=$(installed_dir); then
+		python3 -c 'import json,sys; print(json.dumps({"installed":True,"path":sys.argv[1]}))' "$d"
+	else
+		echo '{"installed":false}'
+	fi
+}
+
+install_from_dir() {
+	local src=$1 dest=$2
+	mkdir -p "$dest"
+	cp -a "$src/three.min.js" "$src/scene.js" "$dest/"
+	[ -f "$src/THREE-LICENSE.txt" ] && cp -a "$src/THREE-LICENSE.txt" "$dest/"
+	[ -f "$src/VERSION" ] && cp -a "$src/VERSION" "$dest/"
+}
+
+install_tarball() {
+	local tar=$1 dest=$2 tmp
+	tmp=$(mktemp -d)
+	tar -xzf "$tar" -C "$tmp"
+	local root=$tmp
+	[ -f "$tmp/three.min.js" ] || root=$(find "$tmp" -name three.min.js -printf '%h\n' | head -n1)
+	[ -n "$root" ] && [ -f "$root/scene.js" ] || { rm -rf "$tmp"; echo "tarball is missing three.min.js or scene.js" >&2; exit 1; }
+	install_from_dir "$root" "$dest"
+	rm -rf "$tmp"
+}
+
+fetch_release() {
+	local tmp json tag url sha dest
+	tmp=$(mktemp -d)
+	json=$tmp/rels.json
+	curl -fsSL --max-time 25 -A "vesper-aurora-assets/1" -H 'Accept: application/vnd.github+json' \
+		"https://api.github.com/repos/$REPO/releases?per_page=50" -o "$json"
+	eval "$(python3 - "$json" <<'PY'
+import json, re, sys
+rels = json.load(open(sys.argv[1]))
+def key(v):
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)(\d+))?$", v or "")
+    if not m: return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), {"alpha": 0, "beta": 1, "rc": 2}.get(m.group(4), 3), int(m.group(5) or 0))
+best = None
+for r in rels:
+    tag = r.get("tag_name") or ""
+    if r.get("draft") or not tag.startswith("aurora-"): continue
+    ver = tag[len("aurora-"):]
+    k = key(ver)
+    if k is None: continue
+    assets = {a["name"]: a for a in r.get("assets", [])}
+    pack = next((a for n, a in assets.items() if n.startswith("aurora-3d-") and n.endswith(".tar.gz")), None)
+    if not pack: continue
+    sha = assets.get(pack["name"] + ".sha256")
+    if not sha: continue
+    if best is None or k > best[0]:
+        best = (k, tag, pack["browser_download_url"], sha["browser_download_url"])
+if not best:
+    print("TAG="); print("URL="); print("SHA=")
+else:
+    print("TAG=%s" % best[1]); print("URL=%s" % best[2]); print("SHA=%s" % best[3])
+PY
+)"
+	[ -n "${URL:-}" ] || { rm -rf "$tmp"; echo "No aurora-* release with an aurora-3d package and SHA-256 sidecar is published yet." >&2; exit 1; }
+	[ -n "${SHA:-}" ] || { rm -rf "$tmp"; echo "The aurora-3d package has no SHA-256 sidecar, so it was not installed." >&2; exit 1; }
+	curl -fsSL --retry 3 -o "$tmp/pack.tar.gz" "$URL"
+	curl -fsSL -o "$tmp/pack.sha256" "$SHA"
+	verify_sha256 "$tmp/pack.tar.gz" "$tmp/pack.sha256" || { rm -rf "$tmp"; exit 1; }
+	dest=$DEST
+	if [ "$(id -u)" -ne 0 ] && [ -z "${AURORA_3D_DEST:-}" ]; then dest="${XDG_DATA_HOME:-$HOME/.local/share}/aurora-3d"; fi
+	install_tarball "$tmp/pack.tar.gz" "$dest"
+	rm -rf "$tmp"
+	echo "$dest"
+}
+
+do_install() {
+	local dest=$DEST sidecar
+	if [ -n "$SRC" ]; then
+		if [ "$(id -u)" -ne 0 ] && [ -z "${AURORA_3D_DEST:-}" ]; then dest="${XDG_DATA_HOME:-$HOME/.local/share}/aurora-3d"; fi
+		if [ -d "$SRC" ]; then install_from_dir "$SRC" "$dest"
+		elif [ -f "$SRC" ]; then
+			sidecar=${AURORA_3D_SHA256:-$SRC.sha256}
+			verify_sha256 "$SRC" "$sidecar"
+			install_tarball "$SRC" "$dest"
+		else echo "AURORA_3D_SOURCE $SRC not found" >&2; exit 1
+		fi
+		echo "$dest"
+		return
+	fi
+	fetch_release
+}
+
+do_remove() {
+	rm -rf "$DEST" "${XDG_DATA_HOME:-$HOME/.local/share}/aurora-3d"
+}
+
+case "${1:-}" in
+	status) status ;;
+	install) do_install ;;
+	remove) do_remove ;;
+	*) echo "usage: vesper-aurora-assets status|install|remove" >&2; exit 2 ;;
+esac

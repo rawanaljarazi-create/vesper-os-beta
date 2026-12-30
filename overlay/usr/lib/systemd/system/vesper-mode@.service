@@ -1,5 +1,5 @@
 [Unit]
-Description=VesperOS: switch to %i mode (Console or Desktop)
+Description=VesperOS: switch to %i mode (Console, Aurora or Desktop)
 
 [Service]
 Type=oneshot
