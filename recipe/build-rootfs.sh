@@ -68,7 +68,7 @@ DEBIAN_FRONTEND=noninteractive pam-auth-update --package --enable fprintd || tru
 systemctl enable vespercore.target vesper-snapshot.timer vesper-backup.timer vesper-oobe.service vesper-next-firstboot.service vesper-live-activate.service cups.service avahi-daemon.service cups-browsed.service gdm3
 # Desktop live image: hide the Comet session so GDM only offers GNOME. The Comet ISO lays the overlay again.
 if [ -f /usr/share/wayland-sessions/vesper-console.desktop ] && ! grep -q '^NoDisplay=' /usr/share/wayland-sessions/vesper-console.desktop; then
-	printf 'NoDisplay=true\n' >> /usr/share/wayland-sessions/vesper-console.desktop
+	printf "NoDisplay=true\n" >> /usr/share/wayland-sessions/vesper-console.desktop
 fi
 update-initramfs -u -k all
 apt-get clean

@@ -14,6 +14,11 @@ grep -q 'DefaultSession=vesper-console.desktop' "$REPO/recipe/build-console-iso.
 	|| fail "Comet ISO build does not restore the console default session"
 grep -q 'Session=vesper-console' "$REPO/recipe/build-console-iso.sh" \
 	|| fail "Comet ISO build does not restore the live console session"
+# configure runs inside a single-quoted chroot script; inner single quotes would write NoDisplay=truen
+grep -q 'printf "NoDisplay=true' "$REPO/recipe/build-rootfs.sh" \
+	|| fail "VesperOS rootfs configure does not hide the Comet session with a quoted NoDisplay=true"
+grep -q "printf 'NoDisplay=true" "$REPO/recipe/build-rootfs.sh" \
+	&& fail "VesperOS rootfs configure uses nested single quotes around NoDisplay=true"
 ok "overlay is GNOME; Comet ISO build switches to the console"
 
 python3 - "$REPO/overlay/usr/bin/vesper-console" <<'PY'
