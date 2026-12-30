@@ -8,6 +8,8 @@
 #   vesper-comet-update rollback         put the previous system (@prev-*) back as @ (reboot to finish)
 #   vesper-comet-update status           JSON progress of a running/finished apply (what the console polls)
 #   vesper-comet-update channel [comet|aurora]   show or set the update/session channel
+#   vesper-comet-update switch comet|aurora      opt in (verify aurora-3d SHA-256, then set channel)
+#                                                or roll back to Comet (channel=comet, not a reinstall)
 #
 # Started by the console as vesper-comet-update@apply.service / @rollback.service (polkit: active local
 # user, those two units only). Never touches /home: it is its own partition on fresh installs.
@@ -441,6 +443,27 @@ case "${1:-}" in
 		tr -d ' \n' < "$SYS/etc/vesper/channel" 2>/dev/null || echo comet
 		echo
 		;;
-	-h|--help|'') sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' ;;
+	switch)
+		# Reuse /etc/vesper/channel. Opt-in verifies the 3D package before the channel changes.
+		# Switching back to Comet is a channel write, not rollback of the btrfs system and not a reinstall.
+		target=${2:-}
+		case "$target" in comet|aurora) ;; *) die_plain "switch must be comet or aurora" ;; esac
+		if [ "$target" = aurora ]; then
+			assets=${AURORA_ASSETS_BIN:-}
+			if [ -z "$assets" ]; then
+				if [ -x "$SYS/usr/sbin/vesper-aurora-assets" ]; then assets=$SYS/usr/sbin/vesper-aurora-assets
+				else assets=/usr/sbin/vesper-aurora-assets; fi
+			fi
+			[ -x "$assets" ] || die_plain "vesper-aurora-assets is missing; channel was not changed"
+			if [ -z "${AURORA_3D_DEST:-}" ] && [ "$SYS" != / ] && [ "$SYS" != "" ]; then
+				export AURORA_3D_DEST="$SYS/usr/share/aurora-3d"
+			fi
+			"$assets" install || die_plain "Aurora 3D package failed SHA-256 verification or install. Channel was not changed."
+		fi
+		mkdir -p "$SYS/etc/vesper"
+		echo "$target" > "$SYS/etc/vesper/channel"
+		echo "$target"
+		;;
+	-h|--help|'') sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' ;;
 	*) die_plain "unknown command $1" ;;
 esac

@@ -979,10 +979,8 @@ class Console:
         return {"ok": True, "text": "3D assets installed", "path": (p.stdout.strip().splitlines() or [""])[-1]}
 
     def aurora_optin(self):
-        try:
-            self.aurora_assets()
-        except Exception as e:
-            log("aurora assets", e)
+        # Checksums first: a tampered or missing aurora-3d pack must not change /etc/vesper/channel.
+        self.aurora_assets()
         self.write_channel("aurora")
         p = subprocess.run(["systemctl", "start", "--no-block", "vesper-mode@aurora.service"], capture_output=True, text=True)
         if p.returncode:

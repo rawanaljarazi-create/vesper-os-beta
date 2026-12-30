@@ -77,6 +77,15 @@ if "aurora-" not in upd or "TAG_PREFIX" not in upd:
     bad("updater is not channel-aware")
 else:
     ok("updater selects comet-* or aurora-* tags")
+if "switch must be comet or aurora" not in upd:
+    bad("updater has no channel switch command")
+else:
+    ok("updater can switch comet/aurora after verifying assets")
+optin = src[src.find("def aurora_optin"):src.find("def aurora_leave")]
+if "self.aurora_assets()" not in optin or "except Exception" in optin:
+    bad("aurora_optin still switches channel when the 3D pack fails")
+else:
+    ok("aurora_optin verifies assets before switching channel")
 
 # pack script
 subprocess.check_call(["bash", os.path.join(ROOT, "scripts/pack-aurora-3d.sh"), "1.0.0-alpha1",
