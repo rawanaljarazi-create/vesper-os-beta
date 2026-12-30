@@ -1,0 +1,99 @@
+#!/bin/bash
+# aurora-install-updater.sh — give an installed Comet the Aurora channel files (from Aurora @TARGET@).
+#
+#   curl -fsSL https://github.com/rawanaljarazi-create/vesper-os-beta/releases/download/aurora-@TARGET@/aurora-install-updater.sh | sudo bash
+#       installs the Aurora session, channel-aware updater, and 3D-asset helper. Leaves /etc/vesper/channel as comet.
+#   curl -fsSL .../aurora-install-updater.sh | sudo bash -s -- --switch
+#       the same, then verifies the aurora-3d package SHA-256 and switches /etc/vesper/channel to aurora
+#   curl -fsSL .../aurora-install-updater.sh | sudo bash -s -- --rollback
+#       sets /etc/vesper/channel back to comet (mode switch, not a reinstall)
+#
+# What it installs: Aurora session + UI, vesper-aurora-assets, the channel-aware vesper-comet-update,
+# vesper-mode, and related session files from Aurora @TARGET@. Files it replaces are backed up to
+# /var/lib/vesper/aurora-bootstrap-<time>/. /home, settings and games are not touched.
+# The 3D package is NOT in this payload: Comet-only users never fetch Three.js.
+# It refuses to run on the live USB. Options: --switch, --rollback, --no-restart, --help.
+# Local 3D pack for --switch: AURORA_3D_SOURCE=/path/to/aurora-3d-<ver>.tar.gz (sidecar .sha256 required).
+set -euo pipefail
+# everything is in main(): when piped into bash, the payload after main's call is still unread stdin
+main() {
+SWITCH=0 ROLLBACK=0 RESTART=1
+for a in "$@"; do case "$a" in
+	--switch) SWITCH=1 ;; --rollback) ROLLBACK=1 ;; --no-restart) RESTART=0 ;;
+	-h|--help) echo "usage: curl -fsSL <url>/aurora-install-updater.sh | sudo bash [-s -- --switch|--rollback|--no-restart]"; exit 0 ;;
+	*) echo "aurora-install-updater: unknown option $a" >&2; exit 2 ;;
+esac; done
+die() { printf 'aurora-install-updater: %s\n' "$*" >&2; exit 1; }
+say() { printf '==> %s\n' "$*"; }
+[ "$(id -u)" -eq 0 ] || [ -n "${AURORA_BOOTSTRAP_ROOT:-}" ] || die "run it with sudo: curl -fsSL <url> | sudo bash"
+ROOT=${AURORA_BOOTSTRAP_ROOT:-${COMET_BOOTSTRAP_ROOT:-}}
+# AURORA_BOOTSTRAP_ROOT=/mnt fixes an installed Comet mounted at /mnt from the live USB
+if { [ -z "$ROOT" ] && grep -qw 'boot=casper' /proc/cmdline 2>/dev/null; } || [ -d "$ROOT/cdrom/casper" ] || [ -d "$ROOT/run/live/medium" ]; then
+	die "this is the Comet live USB. Aurora is an in-place channel on an installed Comet; the USB itself is never updated. Install Comet first."
+fi
+[ -f "$ROOT/etc/comet-release" ] || die "this is not a Comet system (no /etc/comet-release)"
+CUR=$(sed -n 's/^VERSION=//p' "$ROOT/etc/comet-release" | tr -d '"')
+say "Comet $CUR found; installing Aurora @TARGET@ channel files (channel stays comet unless --switch)"
+
+if [ "$ROLLBACK" = 1 ]; then
+	if [ -x "$ROOT/usr/sbin/vesper-comet-update" ]; then
+		COMET_UPDATE_ROOT=${ROOT:-/} "$ROOT/usr/sbin/vesper-comet-update" switch comet
+	else
+		mkdir -p "$ROOT/etc/vesper"
+		echo comet > "$ROOT/etc/vesper/channel"
+	fi
+	say "channel is comet. Restart the Comet session to leave Aurora."
+	if [ "$RESTART" = 1 ] && [ -z "$ROOT" ] && [ -d /run/systemd/system ]; then
+		systemctl start --no-block vesper-mode@console.service || true
+	fi
+	exit 0
+fi
+
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+# the payload follows the __PAYLOAD__ line: read from the file, or, when piped into bash, from stdin
+if [ -f "$0" ] && grep -q '^__PAYLOAD__$' "$0" 2>/dev/null; then
+	sed -n '/^__PAYLOAD__$/,$p' "$0" | tail -n +2 > "$TMP/p.b64"
+else
+	sed -n '/^__PAYLOAD__$/,$p' | tail -n +2 > "$TMP/p.b64"
+fi
+[ -s "$TMP/p.b64" ] || die "the payload is missing (download the script again)"
+mkdir -p "$TMP/root"; base64 -d "$TMP/p.b64" | tar -C "$TMP/root" -xzf - || die "the payload is damaged (download the script again)"
+# refuse a payload that smuggles the opt-in 3D package
+if [ -e "$TMP/root/usr/share/aurora-3d/three.min.js" ] || [ -e "$TMP/root/three.min.js" ]; then
+	die "the payload contains Three.js; the 3D package must stay a separate opt-in download"
+fi
+BK="$ROOT/var/lib/vesper/aurora-bootstrap-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$BK"
+(cd "$TMP/root" && find . -type f ! -name '*.new' | sed 's|^\./||') > "$TMP/list"
+while read -r f; do
+	if [ -e "$ROOT/$f" ]; then mkdir -p "$BK/$(dirname "$f")"; cp -a "$ROOT/$f" "$BK/$f"; fi
+	mkdir -p "$ROOT/$(dirname "$f")"
+	case "$f" in usr/sbin/*|usr/bin/*|usr/lib/vesper/*) m=0755 ;; *) m=0644 ;; esac
+	install -m "$m" "$TMP/root/$f" "$ROOT/$f"
+done < "$TMP/list"
+# never overwrite the live channel with a packaged default
+if [ ! -f "$ROOT/etc/vesper/channel" ]; then
+	mkdir -p "$ROOT/etc/vesper"
+	echo comet > "$ROOT/etc/vesper/channel"
+fi
+say "installed Aurora @TARGET@ session files (replaced files backed up in ${BK#"$ROOT"})"
+if [ -z "$ROOT" ] && [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+
+if [ "$SWITCH" = 1 ]; then
+	say "verifying the aurora-3d package, then switching /etc/vesper/channel to aurora"
+	UPD="$ROOT/usr/sbin/vesper-comet-update"
+	[ -x "$UPD" ] || die "vesper-comet-update is missing after the payload install"
+	COMET_UPDATE_ROOT=${ROOT:-/} AURORA_ASSETS_BIN="$ROOT/usr/sbin/vesper-aurora-assets" \
+		AURORA_3D_DEST="${AURORA_3D_DEST:-$ROOT/usr/share/aurora-3d}" \
+		"$UPD" switch aurora || die "checksum verification failed; channel was not changed"
+	say "channel is aurora"
+	if [ "$RESTART" = 1 ] && [ -z "$ROOT" ] && [ -d /run/systemd/system ]; then
+		systemctl start --no-block vesper-mode@aurora.service || true
+	fi
+	exit 0
+fi
+say "open Settings > Try Aurora to opt in (downloads aurora-3d only then). Back to Comet is a channel switch."
+exit 0
+}
+main "$@"; exit $?
+__PAYLOAD__

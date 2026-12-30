@@ -44,7 +44,7 @@ Aurora is an optional second OS channel next to Comet, built on the same VesperO
 | Plaza | White open plaza, edge-docked 3D system icons, speech-bubble prompt from the real library. Floor slots reserved for later friend avatars; v1 shows no people |
 | Quality | Auto Low/High. Force with env `COMET_TIER=low\|high\|2d` or kernel arg `comet.tier=`. FPS overlay is toggleable in Aurora Settings |
 | Back | Home / Guide, Esc, or Aurora Settings → Back to Comet |
-| Updates | `/etc/vesper/channel` is `comet` or `aurora`. The updater looks at `comet-*` or `aurora-*` GitHub tags. Rollback to Comet is a mode switch, not a disk wipe |
+| Updates | `/etc/vesper/channel` is `comet` or `aurora`. The updater looks at `comet-*` or `aurora-*` GitHub tags. Rollback to Comet is a mode switch, not a disk wipe. Release artifacts: `docs/aurora-release.md` |
 | Backend | Offline-first. `usr/lib/vesper/aurora_presence.py` is the empty seam for a later friends/presence layer. No network backend in v1 |
 | Empty library | Clean **Add your games** state. No stub or demo tiles |
 
