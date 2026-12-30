@@ -7,6 +7,7 @@ call and only while /var/lib/vesper/oobe-pending exists.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -15,11 +16,33 @@ sys.path.insert(0, "/usr/lib/vespercore")
 SHARE = os.environ.get("VESPER_OOBE_SHARE", "/usr/share/vesper-oobe")
 
 
+def privileged(argv):
+    """Run argv as root through VesperCore setup.nmcli (only the vesper-oobe user, only during setup)."""
+    from vespercore.client import Client
+    c = Client()
+    try:
+        return c.call("setup", "nmcli", argv=argv)
+    finally:
+        c.close()
+
+
+def nmcli(args, timeout=60):
+    """nmcli as the setup user; if the system refuses it for lack of privileges, run it as root via VesperCore."""
+    p = subprocess.run(["nmcli"] + args, capture_output=True, text=True, timeout=timeout)
+    if p.returncode != 0 and os.geteuid() != 0 and re.search(
+            r"insufficient privileges|not authorized|permission denied|not permitted", (p.stderr or "") + (p.stdout or ""), re.I):
+        try:
+            res = privileged(args) or {}
+            p = subprocess.CompletedProcess(args, int(res.get("rc", 1)), res.get("out", ""), res.get("err", ""))
+        except Exception:
+            pass  # keep the original nmcli error for the page
+    return p
+
+
 def nm_wifi():
     if not shutil.which("nmcli"):
         return []
-    p = subprocess.run(["nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "yes"],
-                       capture_output=True, text=True, timeout=30)
+    p = nmcli(["-t", "-f", "SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "yes"], timeout=30)
     seen, out = set(), []
     for line in p.stdout.splitlines():
         parts = line.replace("\\:", "\x00").split(":")
@@ -38,10 +61,10 @@ def handle(op, args):
     if op == "wifi":
         return nm_wifi()
     if op == "wifi_connect":
-        argv = ["nmcli", "dev", "wifi", "connect", args["ssid"]]
+        argv = ["dev", "wifi", "connect", args["ssid"]]
         if args.get("psk"):
             argv += ["password", args["psk"]]
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        p = nmcli(argv, timeout=60)
         if p.returncode != 0:
             raise RuntimeError((p.stderr or p.stdout).strip().splitlines()[-1] if (p.stderr or p.stdout) else "failed")
         return True

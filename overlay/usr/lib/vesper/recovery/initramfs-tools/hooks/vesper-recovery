@@ -3,8 +3,8 @@ PREREQ=""
 prereqs() { echo "$PREREQ"; }
 case "$1" in prereqs) prereqs; exit 0 ;; esac
 . /usr/share/initramfs-tools/hook-functions
-for b in cryptsetup btrfs mkfs.ext4 e2fsck fsck.vfat rsync tar zstd unsquashfs blkid lsblk grub-install update-grub chroot; do
+for b in cryptsetup btrfs mkfs.ext4 e2fsck fsck.vfat rsync tar zstd unsquashfs blkid lsblk grub-install update-grub chroot find sed grep awk mountpoint udevadm; do
 	p=$(command -v "$b" 2>/dev/null) && copy_exec "$p" /bin
 done
 copy_file script /usr/lib/vesper/recovery/vesper-recovery-menu /bin/vesper-recovery-menu
-manual_add_modules dm_crypt btrfs ext4 vfat nvme ahci usb_storage uas
+manual_add_modules dm_crypt btrfs ext4 vfat nvme ahci usb_storage uas xhci_pci hid_generic usbhid

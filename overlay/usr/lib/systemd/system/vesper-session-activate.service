@@ -1,0 +1,13 @@
+[Unit]
+Description=Comet: keep the auto-login session in front of the login screen
+ConditionPathExists=/etc/comet-release
+ConditionPathExists=!/var/lib/vesper/oobe-pending
+ConditionKernelCommandLine=!boot=casper
+After=gdm.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/vesper/vesper-session-activate
+
+[Install]
+WantedBy=graphical.target

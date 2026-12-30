@@ -1,8 +1,8 @@
 #!/usr/bin/python3
 """QEMU self-test for Comet. Prints VCTEST markers on ttyS0 so the host can take
 screenshots, drives the console with a virtual Xbox pad (uinput), and reports the PipeWire
-state. Uses placeholder files only (no real games)."""
-import os, pwd, subprocess, sys, time
+state. Uses test files only (no real games)."""
+import os, pwd, re, subprocess, sys, time
 from evdev import UInput, ecodes as e, AbsInfo
 
 def say(*a):
@@ -23,23 +23,46 @@ for _ in range(600):
         time.sleep(1)
 pw = pwd.getpwnam(USER)
 H = pw.pw_dir
-for plat, names in {"nes": ["Sky Racer.nes", "Pocket Quest.nes"], "snes": ["Crystal Valley.sfc"], "gba": ["Robo Rally Advance.gba"],
-                    "switch": ["Island Getaway.nsp"], "x360": ["Turbo Circuit.iso"], "ps4/Neon Drift": ["eboot.bin"]}.items():
-    d = os.path.join(H, "Games", plat)
-    os.makedirs(d, exist_ok=True)
-    for n in names:
-        open(os.path.join(d, n), "wb").write(b"VesperOS self-test placeholder, not a game\n")
+FIX = "/usr/share/comet-test"
+def put(rel, data=b"empty test file for naming only\n"):
+    p = os.path.join(H, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p, "wb").write(data)
+    return p
+for rel in ("Games/nes/Super Mario Bros. (World).nes", "Games/snes/Super Mario World (USA).sfc", "Games/gba/Advance Wars (USA).gba",
+            "Games/gba/Metroid Fusion (USA).gba", "Games/gb/Kirby's Dream Land (USA, Europe).gb", "Games/gba/Pocket Quest.gba",
+            "Games/switch/Island Getaway.nsp", "Games/x360/Turbo Circuit.iso", "Games/ps4/Neon Drift/eboot.bin",
+            "Games/ps4/Starlight Harbor/eboot.bin"):
+    put(rel)
+try:    # the test build maps the cover hosts to the addresses the build host resolved (the guest has no DNS here)
+    open("/etc/hosts", "a").write(open(FIX + "/hosts").read())
+except OSError:
+    pass
+say("NET", sh(["sh", "-c", "curl -sv -m 25 -o /dev/null -w http=%{http_code} https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Game_Boy_Advance/master/README.md 2>&1; echo; ip -4 route; getent hosts raw.githubusercontent.com"]).replace("\n", " / "))
+put("Games/gba/Pocket Quest.png", open(FIX + "/Pocket Quest.png", "rb").read())              # your own cover
+put("Games/ps4/Neon Drift/sce_sys/icon0.png", open(FIX + "/icon0.png", "rb").read())          # embedded PS4 icon
+put(".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/appmanifest_620.acf", b'"AppState"\n{\n\t"appid"\t\t"620"\n\t"name"\t\t"Portal 2"\n}\n')
 os.makedirs(os.path.join(H, "Music", "Demo"), exist_ok=True)
 for t in ("breeze", "bloom"):
-    subprocess.run(["cp", "/usr/share/vesper-console/music/%s.ogg" % t, os.path.join(H, "Music", "Demo", t.title() + " (VesperOS demo).ogg")])
-subprocess.run(["chown", "-R", "%d:%d" % (pw.pw_uid, pw.pw_gid), os.path.join(H, "Games"), os.path.join(H, "Music")])
+    subprocess.run(["cp", "/usr/share/vesper-console/music/%s.ogg" % t, os.path.join(H, "Music", "Demo", t.title() + " (Comet demo).ogg")])
+subprocess.run(["chown", "-R", "%d:%d" % (pw.pw_uid, pw.pw_gid), os.path.join(H, "Games"), os.path.join(H, "Music"), os.path.join(H, ".var")])
+NET_OK = bool(re.search(r"http=(200|301|302|304)", sh(["sh", "-c", "curl -s -m 20 -o /dev/null -w http=%{http_code} https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Game_Boy_Advance/master/README.md"])))
+say("NET reachable from guest:", NET_OK)
+if not NET_OK and os.path.isdir(FIX + "/seed"):
+    # the guest cannot reach the internet here: put covers that the same comet_covers module fetched on the build host into the cache
+    cd = os.path.join(H, ".cache", "comet", "covers")
+    os.makedirs(cd, exist_ok=True)
+    for f in os.listdir(FIX + "/seed"):
+        subprocess.run(["cp", os.path.join(FIX + "/seed", f), cd])
+    subprocess.run(["chown", "-R", "%d:%d" % (pw.pw_uid, pw.pw_gid), os.path.join(H, ".cache")])
+    say("SEEDED covers fetched on the host:", sorted(os.listdir(cd)))
 say("FILES ready")
 for i in range(900):
     if sh(["pgrep", "-x", "cage"]) and sh(["pgrep", "-f", "python3 /usr/bin/vesper-console$"]):
         break
     time.sleep(2)
 say("CONSOLE running after", i * 2, "s")
-time.sleep(int(os.environ.get("VCTEST_SETTLE", "30")))
+time.sleep(int(os.environ.get("VCTEST_SETTLE", "100")))
 caps = {e.EV_KEY: [e.BTN_SOUTH, e.BTN_EAST, e.BTN_NORTH, e.BTN_WEST, e.BTN_TL, e.BTN_TR, e.BTN_SELECT, e.BTN_START, e.BTN_MODE],
         e.EV_ABS: [(e.ABS_X, AbsInfo(0, -32768, 32767, 16, 128, 0)), (e.ABS_Y, AbsInfo(0, -32768, 32767, 16, 128, 0)),
                    (e.ABS_HAT0X, AbsInfo(0, -1, 1, 0, 0, 0)), (e.ABS_HAT0Y, AbsInfo(0, -1, 1, 0, 0, 0))]}
@@ -59,12 +82,16 @@ def audio(tag):
 audio("home")
 hat(e.ABS_HAT0X, 1); hat(e.ABS_HAT0X, 1, 12)
 say("SHOT home")
+say("COVERS", sh(["sh", "-c", "ls -l /home/vesper/.cache/comet/covers 2>&1; getent hosts raw.githubusercontent.com"]).replace("\n", " / ")[:1800])
 time.sleep(25)
-btn(A, 1.2)                    # launch a placeholder game from Jump back in -> launcher screen
+hat(e.ABS_HAT0X, -1, 2); hat(e.ABS_HAT0X, -1, 8); say("SHOT home2"); time.sleep(6)
+btn(A, 1.2)                    # launch a test game from Jump back in -> launcher screen
 say("SHOT launch")
 time.sleep(14)
-sh(["pkill", "-f", "retroarch"]); time.sleep(6)
-btn(RB, 14); say("SHOT library"); time.sleep(12)
+sh(["pkill", "-f", "retroarch"]); time.sleep(10)
+btn(RB, 14); time.sleep(40); say("SHOT library"); time.sleep(8)
+hat(e.ABS_HAT0Y, 1, 8); say("SHOT library2"); time.sleep(8); hat(e.ABS_HAT0Y, -1, 3)
+say("COVERS2", sh(["ls", "-l", "/home/vesper/.cache/comet/covers"]).replace("\n", " / ")[:1500])
 btn(RB, 14); say("SHOT media"); time.sleep(12)
 btn(RB, 14); say("SHOT stats"); time.sleep(12)
 btn(RB, 12); btn(A, 10); say("SHOT getsheet"); time.sleep(12)

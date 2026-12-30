@@ -1,0 +1,8 @@
+// The active local user may start the Comet system update or its rollback, nothing else.
+polkit.addRule(function (action, subject) {
+	if (action.id == "org.freedesktop.systemd1.manage-units" &&
+	    (action.lookup("unit") == "vesper-comet-update@apply.service" || action.lookup("unit") == "vesper-comet-update@rollback.service") &&
+	    action.lookup("verb") == "start" && subject.active && subject.local) {
+		return polkit.Result.YES;
+	}
+});

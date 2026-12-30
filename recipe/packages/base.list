@@ -51,3 +51,8 @@ udisks2
 upower
 grub2-common
 grub-efi-amd64-bin
+avahi-daemon
+libnss-mdns
+cups-browsed
+cups-filters
+sane-airscan

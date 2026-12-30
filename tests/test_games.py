@@ -26,7 +26,7 @@ class GamesTest(unittest.TestCase):
         plan = self.svc.m_launch_plan({"id": nes["id"]}, self.me)
         self.assertEqual(plan["argv"][:4], ["retroarch", "-f", "-L", G.CORES + "/nestopia_libretro.so"])
         sw = next(g for g in lib if g["platform"] == "switch")
-        self.assertIn("io.github.ryubing.Ryujinx", self.svc.m_launch_plan({"id": sw["id"]}, self.me)["argv"])
+        self.assertIn("app.ryujinx.Ryujinx", self.svc.m_launch_plan({"id": sw["id"]}, self.me)["argv"])
         with self.assertRaises(ServiceError):
             self.svc.m_launch_plan({"id": "nothere"}, self.me)
 

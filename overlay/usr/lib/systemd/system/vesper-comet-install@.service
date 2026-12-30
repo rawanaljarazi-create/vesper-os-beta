@@ -1,0 +1,8 @@
+[Unit]
+Description=Comet: %i install to disk (vesper-comet-install)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/vesper-comet-install run %i
+TimeoutStartSec=3h
+Nice=0

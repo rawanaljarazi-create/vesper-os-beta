@@ -1,0 +1,14 @@
+#!/bin/sh
+# Comet, run once right after the first-boot setup (vesper-oobe.service ExecStartPost, as root, before GDM):
+# make the console the saved session of the account the setup just made. accounts-daemon caches a user's
+# session when the account is created, so its file is written and the daemon restarted before GDM asks.
+[ -f /etc/comet-release ] || exit 0
+[ -e /var/lib/vesper/oobe-pending ] && exit 0
+user=$(sed -n 's/^AutomaticLogin=//p' /etc/gdm3/custom.conf 2>/dev/null | head -n1)
+[ -n "$user" ] || exit 0
+mkdir -p /var/lib/AccountsService/users
+f=/var/lib/AccountsService/users/$user
+printf '[User]\nSession=vesper-console\nXSession=vesper-console\nSystemAccount=false\n' > "$f"
+chmod 600 "$f"
+systemctl restart accounts-daemon.service 2>/dev/null || true
+exit 0

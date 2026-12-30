@@ -1,3 +1,4 @@
 [User]
-Session=vesper-console
+Session=gnome
+XSession=gnome
 SystemAccount=false

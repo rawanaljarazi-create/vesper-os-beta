@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<!-- Comet Game Mode (labwc): console-style, no title bars; main windows fill the screen. -->
+<labwc_config>
+  <core>
+    <decoration>server</decoration>
+    <gap>0</gap>
+    <xwaylandPersistence>yes</xwaylandPersistence>
+  </core>
+  <placement>
+    <policy>center</policy>
+  </placement>
+  <windowRules>
+    <!-- no title bars anywhere -->
+    <windowRule identifier="*" serverDecoration="no"/>
+    <!-- normal top-level windows (console, Steam gamepad UI, games, emulators) fill the screen;
+         dialogs, splash screens, popups and menus keep their own size -->
+    <windowRule type="normal"><action name="Maximize"/></windowRule>
+    <windowRule identifier="org.vesperos.Console"><action name="Maximize"/></windowRule>
+  </windowRules>
+</labwc_config>

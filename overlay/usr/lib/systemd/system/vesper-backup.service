@@ -5,4 +5,4 @@ After=vespercore-backups.service network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'T=$(python3 -c "import json;print(json.load(open(\"/etc/vesper/settings.json\")).get(\"backup-target\",\"\"))" 2>/dev/null); [ -n "$T" ] && exec /usr/bin/vesper-core call backups run "{\"target\": \"$T\"}" || echo "backups: no target configured"'
+ExecStart=/bin/sh -c 'E=$(python3 -c "import json;d=json.load(open("/etc/vesper/settings.json"));print(d.get("backup-target","") if d.get("backup-enabled") else "")" 2>/dev/null); [ -n "$E" ] && exec /usr/bin/vesper-core call backups run "{\"target\": \"$E\"}" || echo "backups: disabled or no target configured"'

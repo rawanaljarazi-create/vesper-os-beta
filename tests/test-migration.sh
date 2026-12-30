@@ -121,6 +121,7 @@ grep -q $'^alex\t1000' "$R/var/lib/vesper/migrate/user.tsv" || fail "OOBE migrat
 [ ! -e "$R/etc/casper.conf" ] && [ ! -e "$R/etc/sudoers.d/casper" ] || fail "casper leftovers in the installed system"
 grep -q 'AutomaticLogin' "$R/etc/gdm3/custom.conf" && fail "live auto-login survived"
 grep -q 'WaylandEnable=true' "$R/etc/gdm3/custom.conf" || fail "gdm config mangled"
+grep -q '^DefaultSession=gnome.desktop' "$R/etc/gdm3/custom.conf" || fail "installed VesperOS default session is not GNOME"
 grep -q '^vesper:' "$R/etc/passwd" "$R/etc/shadow" "$R/etc/group" && fail "live user survived"
 [ ! -s "$R/etc/machine-id" ] || fail "live machine-id kept"
 grep -q boot=casper "$R/etc/default/grub" "$R/boot/grub/grub.cfg" 2>/dev/null && fail "boot=casper in installed GRUB config"
