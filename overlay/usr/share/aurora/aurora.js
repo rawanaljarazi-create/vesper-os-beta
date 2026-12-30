@@ -85,8 +85,6 @@ var aurora = (function () {
     }
     home = want;
     document.body.className = "home-" + home + (shot ? " shot" : "");
-    $("mode2d").classList.toggle("on", home === "2d");
-    $("mode3d").classList.toggle("on", home === "3d");
     $("home2d").classList.toggle("hidden", home !== "2d");
     $("hud3d").classList.toggle("hidden", home !== "3d");
     $("space").classList.toggle("hidden", home !== "3d");
@@ -104,6 +102,7 @@ var aurora = (function () {
       stop3d();
       scene = new AuroraScene($("space"), {
         tier: tier === "high" ? "high" : "low",
+        shot: shot,
         onHover: function (g) {
           $("lookTitle").textContent = g ? g.title : (lib.length ? "Look at a cover" : "Add your games");
           $("lookSub").textContent = g ? (g.platformLabel + " · A or click opens the portal") :
@@ -146,18 +145,62 @@ var aurora = (function () {
     requestAnimationFrame(tickFps);
   }
 
+  var icons = null;
+  function ensureIcons() {
+    if (icons || !assetsReady() || !webgl2()) return Promise.resolve(null);
+    return ensure3d().then(function () {
+      if (!icons) icons = new AuroraIcons(pickTier() === "high");
+      return icons;
+    }).catch(function () { return null; });
+  }
+  function paintIcons() {
+    ensureIcons().then(function (r) {
+      if (!r || !window.AuroraModels) return;
+      Array.prototype.forEach.call(document.querySelectorAll("canvas.icon3d"), function (c) {
+        var kind = c.dataset.kind;
+        var obj;
+        if (kind === "case") {
+          var g = lib.filter(function (x) { return x.id === c.dataset.gid; })[0];
+          if (!g) return;
+          obj = AuroraModels.makeGameCase(g, pickTier() === "high", r.env);
+        } else {
+          obj = AuroraModels.makeAppModel(kind, pickTier() === "high", r.env);
+        }
+        if (!c.clientWidth) { c.width = 256; c.height = 256; }
+        r.render(c, obj);
+        if (c.parentNode) c.parentNode.classList.add("lit");
+      });
+    });
+  }
   function coverCard(g, i) {
     var d = document.createElement("div");
     d.className = "card"; d.dataset.i = i;
-    if (g.cover) d.innerHTML = '<img alt="" src="' + esc(g.cover) + '"><div class="lbl">' + esc(g.title) + "</div>";
-    else d.innerHTML = '<div class="ph">' + esc(g.title) + '</div><div class="lbl">' + esc(g.platformLabel) + "</div>";
+    d.innerHTML = '<canvas class="icon3d" data-kind="case" data-gid="' + esc(g.id) + '"></canvas>' +
+      (g.cover ? '<img class="fallback" alt="" src="' + esc(g.cover) + '">' : '<div class="ph">' + esc(g.title) + "</div>") +
+      '<div class="lbl">' + esc(g.title) + "</div>";
     d._o = { act: function () { openPortal(g, i); } };
     return d;
   }
-  function appCard(title, sub, act) {
-    var d = document.createElement("div");
-    d.className = "app"; d.innerHTML = "<b>" + esc(title) + "</b><span>" + esc(sub) + "</span>";
+  function dockBtn(kind, label, act) {
+    var d = document.createElement("button");
+    d.type = "button"; d.className = "dockbtn";
+    d.innerHTML = '<canvas class="icon3d" data-kind="' + esc(kind) + '"></canvas><span>' + esc(label) + "</span>";
     d._o = { act: act }; return d;
+  }
+  function suggestGame() {
+    if (!lib.length) return null;
+    return lib.slice().sort(function (a, b) { return (b.lastPlayed || 0) - (a.lastPlayed || 0); })[0];
+  }
+  function fillBubble() {
+    var g = suggestGame();
+    var title = "What should I play today?";
+    var body = g ? ("Try " + g.title + (g.platformLabel ? " · " + g.platformLabel : "") + ".") :
+      "Add your games and Aurora will suggest one from your library.";
+    $("bubbleTitle").textContent = title;
+    $("bubbleBody").textContent = body;
+    $("bubble3dTitle").textContent = title;
+    $("bubble3dBody").textContent = g ? body + " Walk up to its case." : body;
+    $("bubble")._o = { act: function () { if (g) openPortal(g, lib.indexOf(g)); } };
   }
   function item(label, value, act) {
     var d = document.createElement("div");
@@ -165,27 +208,30 @@ var aurora = (function () {
     d._o = { act: act }; return d;
   }
 
+  var settingsOpen = false;
   function build() {
-    $("hello").textContent = "Welcome" + (S.user ? ", " + S.user : "");
     $("ver").textContent = S.version ? " " + S.version : "";
+    fillBubble();
     var empty = !lib.length;
     $("empty").classList.toggle("hidden", !empty);
     $("shelfWrap").classList.toggle("hidden", empty);
+    $("settingsWrap").classList.toggle("hidden", !settingsOpen);
     var shelf = $("shelf"); shelf.innerHTML = "";
     lib.forEach(function (g, i) { shelf.appendChild(coverCard(g, i)); });
-    var apps = $("apps"); apps.innerHTML = "";
-    [["Steam", "Big Picture", "steam"], ["RetroArch", "Retro consoles", "retroarch"],
-     ["YouTube", "TV interface", "youtube"], ["Desktop", "GNOME", "desktop"]].forEach(function (a) {
-      apps.appendChild(appCard(a[0], a[1], function () {
-        if (a[2] === "desktop") return call("desktop_mode");
-        if (a[2] === "youtube") return call("media", { app: "youtube" });
-        call("launch", { app: a[2] }).catch(function (e) { toast(e.message); });
-      }));
-    });
+    var left = $("dockLeft"); left.innerHTML = "";
+    left.appendChild(dockBtn("settings", "Settings", function () { settingsOpen = !settingsOpen; build(); }));
+    left.appendChild(dockBtn("library", "Library", function () { settingsOpen = false; build(); }));
+    left.appendChild(dockBtn("notes", "Notes", function () {
+      toast(lib.length ? "Library: " + lib.length + " games. No online messages in v1." : "Add your games to ~/Games.");
+    }));
+    var right = $("dockRight"); right.innerHTML = "";
+    right.appendChild(dockBtn("space", home === "3d" ? "Home" : "Space", function () { setHome(home === "3d" ? "2d" : "3d", true); }));
+    right.appendChild(dockBtn("globe", "Network", function () { toast("Aurora is offline-first. Friends arrive in a later update."); }));
+    right.appendChild(dockBtn("comet", "Comet", function () { call("aurora_leave").catch(function (e) { toast(e.message); }); }));
     var st = $("settings"); st.innerHTML = "";
     var tier = pickTier();
     [
-      item("Home mode", home === "3d" ? "3D space" : "2D menu", function () { setHome(home === "3d" ? "2d" : "3d", true); }),
+      item("Home mode", home === "3d" ? "3D plaza" : "2D plaza", function () { setHome(home === "3d" ? "2d" : "3d", true); }),
       item("Quality", (forcedTier() === "auto" ? "Auto · " : "Forced · ") + tier, function () {
         var order = ["auto", "low", "high", "2d"];
         var nx = order[(order.indexOf(forcedTier()) + 1) % order.length];
@@ -198,23 +244,25 @@ var aurora = (function () {
       item("Check for updates", "Aurora " + (S.version || ""), function () {
         call("update_check").then(function (r) { toast(r.newer ? ("Aurora " + r.latest + " is available") : "Aurora is up to date"); }, function (e) { toast(e.message); });
       }),
-      item("Back to Comet", "Leave Aurora, keep Comet as the default channel", function () {
+      item("Back to Comet", "Leave Aurora", function () {
         call("aurora_leave").catch(function (e) { toast(e.message); });
       })
     ].forEach(function (n) { st.appendChild(n); });
     collectRows();
     paint();
     if (scene) scene.setGames(lib);
+    requestAnimationFrame(function () { paintIcons(); });
+    clearTimeout(build.iconT1); clearTimeout(build.iconT2);
+    build.iconT1 = setTimeout(paintIcons, 500);
+    build.iconT2 = setTimeout(paintIcons, 1400);
   }
 
   function collectRows() {
     rows = [];
-    rows.push([$("mode2d"), $("mode3d")]);
+    rows.push([$("bubble")]);
     if (lib.length) rows.push(Array.prototype.slice.call($("shelf").children));
-    rows.push(Array.prototype.slice.call($("apps").children));
-    Array.prototype.forEach.call($("settings").children, function (n) { rows.push([n]); });
-    $("mode2d")._o = { act: function () { setHome("2d", true); } };
-    $("mode3d")._o = { act: function () { setHome("3d", true); } };
+    rows.push(Array.prototype.slice.call($("dockLeft").children).concat(Array.prototype.slice.call($("dockRight").children)));
+    if (settingsOpen) Array.prototype.forEach.call($("settings").children, function (n) { rows.push([n]); });
   }
 
   function paint() {
@@ -320,7 +368,8 @@ var aurora = (function () {
     build();
     var start = (S.aurora && S.aurora.home) || "2d";
     if (shot === "2d") start = "2d";
-    if (shot === "3d-low" || shot === "3d-high" || shot === "portal" || shot === "fps") start = "3d";
+    if (shot === "3d-low" || shot === "3d-high" || shot === "portal" || shot === "fps" ||
+        shot === "angle" || shot === "case" || shot === "refract" || shot === "plaza") start = "3d";
     if (shot === "3d-low") { S.aurora = S.aurora || {}; S.aurora.tier = "low"; }
     if (shot === "3d-high") { S.aurora = S.aurora || {}; S.aurora.tier = "high"; }
     setHome(start, false);

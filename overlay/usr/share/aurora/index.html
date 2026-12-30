@@ -9,42 +9,33 @@
 <div id="veil"></div>
 <header id="top">
   <div class="brand"><span class="mark"></span><b>Aurora</b><small id="ver"></small></div>
-  <nav>
-    <button type="button" class="pill" id="mode2d">Home</button>
-    <button type="button" class="pill" id="mode3d">Space</button>
-  </nav>
   <div class="status"><span id="pad" class="chip">No controller</span><span id="clock"></span></div>
 </header>
+<aside id="dockLeft" class="dock"></aside>
+<aside id="dockRight" class="dock"></aside>
 <main id="home2d">
-  <section class="hero">
-    <p class="kicker">Portal console</p>
-    <h1 id="hello">Welcome</h1>
-    <p class="lede" id="lede">Pick a game. Aurora opens a portal on its cover and starts the real install.</p>
-  </section>
+  <div id="bubble" class="bubble">
+    <b id="bubbleTitle">What should I play today?</b>
+    <span id="bubbleBody">Add your games to get a suggestion from your library.</span>
+  </div>
   <section id="empty" class="empty hidden">
     <div class="glass">
       <h2>Add your games</h2>
-      <p>Copy your own dumps to <i>~/Games/&lt;system&gt;</i>: ps4, switch, x360, nes, snes, gba, gb, nds, pce. Steam games appear on their own. Cover art is found automatically.</p>
+      <p>Copy your own dumps to <i>~/Games/&lt;system&gt;</i>: ps4, switch, x360, nes, snes, gba, gb, nds, pce. Steam games appear on their own.</p>
     </div>
   </section>
   <section id="shelfWrap" class="hidden">
-    <h2>Your games</h2>
     <div id="shelf" class="shelf"></div>
   </section>
-  <section>
-    <h2>Apps</h2>
-    <div id="apps" class="apps"></div>
-  </section>
-  <section>
-    <h2>Settings</h2>
+  <section id="settingsWrap" class="hidden">
     <div id="settings" class="list"></div>
   </section>
 </main>
 <div id="hud3d" class="hidden">
   <div class="cross"></div>
-  <div class="hintglass">
-    <b id="lookTitle">Look at a cover</b>
-    <span id="lookSub">WASD walk · mouse or right stick look · A or click opens the portal</span>
+  <div id="bubble3d" class="bubble bubble3d">
+    <b id="bubble3dTitle">What should I play today?</b>
+    <span id="bubble3dBody">Walk up to a case. A or click opens the portal.</span>
   </div>
 </div>
 <footer id="hints">

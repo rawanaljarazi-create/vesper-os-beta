@@ -39,7 +39,9 @@ Aurora is an optional second OS channel next to Comet, built on the same VesperO
 | UI | `usr/share/aurora/` — 2D home menu, or the immersive 3D space when the opt-in package is installed |
 | 3D package | `packages/aurora-3d/` (vendored Three.js r160 + `scene.js`). **Not** copied into the Comet ISO. Installed by `vesper-aurora-assets` to `/usr/share/aurora-3d` or `~/.local/share/aurora-3d` |
 | Homes | Settings / Y switches **2D menu** and **3D space**. No WebGL2, missing assets, or `COMET_TIER=2d` / `comet.tier=2d` stays on 2D |
-| 3D | Floating glass shelf of real library covers. WASD + Pointer Lock mouse-look; gamepad left stick moves, right stick looks. Drag-look if lock is unavailable. A / click opens a portal on the cover and the camera dives through, then the existing launch plan starts the real game |
+| 3D | White studio space. Physical game cases (front, spine, back, thickness) on a light reflective floor. Thick refractive glass partitions, PBR + PMREM environment, planar floor reflection on High. WASD + Pointer Lock mouse-look; gamepad left stick moves, right stick looks. A / click opens a portal and the camera dives through, then the existing launch plan starts the real game |
+| 2D icons | The 2D home renders the same 3D case and app models into small WebGL views |
+| Plaza | White open plaza, edge-docked 3D system icons, speech-bubble prompt from the real library. Floor slots reserved for later friend avatars; v1 shows no people |
 | Quality | Auto Low/High. Force with env `COMET_TIER=low\|high\|2d` or kernel arg `comet.tier=`. FPS overlay is toggleable in Aurora Settings |
 | Back | Home / Guide, Esc, or Aurora Settings → Back to Comet |
 | Updates | `/etc/vesper/channel` is `comet` or `aurora`. The updater looks at `comet-*` or `aurora-*` GitHub tags. Rollback to Comet is a mode switch, not a disk wipe |
